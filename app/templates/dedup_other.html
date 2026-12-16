@@ -1,9 +1,13 @@
 {% extends "base.html" %}
+{% block crumb %}<span>检查</span> / <strong>提示</strong>{% endblock %}
 {% block content %}
-<div class="card">
-  <h1>该站点正在检查中</h1>
-  <p>这个站点已经有一次检查在排队或执行中。为避免重复检查，本次没有新建任务。</p>
-  <p class="muted">那次检查由其他用户提交，或属于内部数据，因此不展示它的任务编号、进度和报告。请稍后再提交一次，即可得到属于你自己的报告。</p>
-  <div class="row"><a class="btn" href="/">回首页</a><a class="btn secondary" href="/me">个人中心</a></div>
+<div class="card card-pad" style="max-width:640px;margin:24px auto">
+  <h1 style="margin-top:0">该站点正在检查中</h1>
+  <p class="muted">同一站点已有其他人提交的未完成任务。为避免重复执行，本次没有新建任务，也不会展示对方的任务详情。</p>
+  <div style="display:flex;gap:10px;margin-top:16px">
+    <a class="btn btn-primary" href="/">回首页</a>
+    <a class="btn" href="/me">个人中心</a>
+    <a class="btn" href="/check">再试一次</a>
+  </div>
 </div>
 {% endblock %}

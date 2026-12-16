@@ -89,15 +89,99 @@ def visible_tasks_for(conn, user: dict[str, Any], limit: int = 500) -> list[dict
     return out
 
 
+def build_dashboard(conn, user):
+    """首页统计：仅基于当前用户可见数据，不编造。"""
+    from collections import Counter
+    from datetime import datetime, timedelta, timezone
+
+    tasks = visible_tasks_for(conn, user, 2000) if user else []
+    owned_sites = []
+    if user:
+        owned_sites = [dict(r) for r in conn.execute(
+            "SELECT * FROM sites WHERE owner_user_id = ?", (user["id"],)
+        ).fetchall()]
+
+    queued = sum(1 for t in tasks if t.get("status") == "queued")
+    running = sum(1 for t in tasks if t.get("status") == "running")
+    completed = [t for t in tasks if t.get("status") == "completed"]
+    failed = sum(1 for t in tasks if t.get("status") == "failed")
+    scores = [t["health_score"] for t in completed if t.get("health_score") is not None]
+    avg_score = round(sum(scores) / len(scores), 1) if scores else None
+
+    # 近 14 天完成趋势（按本地日期）
+    days = []
+    today = datetime.now().astimezone().date()
+    for i in range(13, -1, -1):
+        days.append(today - timedelta(days=i))
+    day_keys = [d.isoformat() for d in days]
+    counts = Counter()
+    for t in completed:
+        fin = t.get("finished_at") or t.get("created_at") or ""
+        try:
+            # 取日期部分
+            day = fin[:10]
+            if day in counts or day in day_keys:
+                counts[day] += 1
+        except Exception:
+            pass
+    trend_labels = [d.strftime("%m-%d") for d in days]
+    trend_values = [counts.get(k, 0) for k in day_keys]
+
+    stats = {
+        "total": len(tasks),
+        "queued": queued,
+        "running": running,
+        "in_progress": queued + running,
+        "completed": len(completed),
+        "failed": failed,
+        "avg_score": avg_score,
+        "sites": len(owned_sites),
+    }
+    recent = tasks[:8]
+    return stats, recent, trend_labels, trend_values
+
+
+
+
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
     user = current_user(request)
     with db_session() as conn:
         sites = _sites_for_view(conn, user)
+        if user:
+            stats, recent, trend_labels, trend_values = build_dashboard(conn, user)
+        else:
+            stats, recent, trend_labels, trend_values = {
+                "total": 0, "queued": 0, "running": 0, "in_progress": 0,
+                "completed": 0, "failed": 0, "avg_score": None, "sites": 0,
+            }, [], [], []
     return templates.TemplateResponse(
         request,
         "home.html",
-        {"title": "极光效能部SEO优化站", "sites": sites},
+        {
+            "title": "首页概览",
+            "nav": "home",
+            "sites": sites,
+            "stats": stats,
+            "recent": recent,
+            "trend_labels": trend_labels,
+            "trend_values": trend_values,
+        },
+    )
+
+
+@app.get("/check", response_class=HTMLResponse)
+def check_page(request: Request):
+    user = current_user(request)
+    with db_session() as conn:
+        sites = _sites_for_view(conn, user) if user else []
+        # 只展示当前用户自己的站点作归属选项
+        if user:
+            sites = [s for s in sites if s.get("owner_user_id") == user["id"]]
+    return templates.TemplateResponse(
+        request,
+        "check.html",
+        {"title": "开始检查", "nav": "check", "sites": sites},
     )
 
 
@@ -120,7 +204,7 @@ def sites_page(request: Request):
     user = current_user(request)
     with db_session() as conn:
         sites = _sites_for_view(conn, user)
-    return templates.TemplateResponse(request, "sites.html", {"title": "站点列表", "sites": sites})
+    return templates.TemplateResponse(request, "sites.html", {"title": "站点", "nav": "sites", "sites": sites})
 
 
 @app.post("/sites")
@@ -216,7 +300,7 @@ def monitor_page(request: Request, site_id: str):
     return templates.TemplateResponse(
         request,
         "monitor.html",
-        {"title": "巡检设置", "site": site, "completed_tasks": tasks},
+        {"title": "巡检设置", "nav": "sites", "site": site, "completed_tasks": tasks},
     )
 
 
@@ -279,11 +363,38 @@ def audit_site(request: Request, site_id: str):
 
 
 @app.get("/tasks", response_class=HTMLResponse)
-def history_page(request: Request):
+def history_page(request: Request, status: str = "", q: str = "", page: int = 1):
     user = require_user(request)
+    status_filter = (status or "").strip()
+    q = (q or "").strip().lower()
+    page = max(1, int(page or 1))
+    per_page = 20
     with db_session() as conn:
-        tasks = visible_tasks_for(conn, user, 500)
-    return templates.TemplateResponse(request, "history.html", {"title": "历史", "tasks": tasks})
+        tasks = visible_tasks_for(conn, user, 2000)
+    if status_filter:
+        tasks = [t for t in tasks if t.get("status") == status_filter]
+    if q:
+        tasks = [t for t in tasks if q in (t.get("url") or "").lower() or q in (t.get("site_name") or "").lower()]
+    total = len(tasks)
+    pages = max(1, (total + per_page - 1) // per_page)
+    if page > pages:
+        page = pages
+    start = (page - 1) * per_page
+    page_tasks = tasks[start:start + per_page]
+    return templates.TemplateResponse(
+        request,
+        "history.html",
+        {
+            "title": "历史",
+            "nav": "history",
+            "tasks": page_tasks,
+            "status_filter": status_filter,
+            "q": q,
+            "page": page,
+            "pages": pages,
+            "total": total,
+        },
+    )
 
 
 @app.get("/tasks/{task_id}", response_class=HTMLResponse)
@@ -294,7 +405,7 @@ def task_page(request: Request, task_id: str, dedup: Optional[str] = None):
     return templates.TemplateResponse(
         request,
         "task.html",
-        {"title": "任务进度", "task": task, "dedup": bool(dedup)},
+        {"title": "任务详情", "nav": "history", "task": task, "dedup": bool(dedup)},
     )
 
 
@@ -312,7 +423,7 @@ def result_page(request: Request, task_id: str):
         task = enrich_task(conn, task)
     if task["status"] != "completed":
         return RedirectResponse(f"/tasks/{task_id}", status_code=303)
-    return templates.TemplateResponse(request, "result.html", {"title": "审计结果", "task": task})
+    return templates.TemplateResponse(request, "result.html", {"title": "审计结果", "nav": "history", "task": task})
 
 
 @app.get("/tasks/{task_id}/compare", response_class=HTMLResponse)
@@ -328,7 +439,7 @@ def compare_page(request: Request, task_id: str):
         task["compare"] = build_task_compare(settings, task, baseline_task) if baseline_task else None
         task["baseline_task_id"] = baseline_task["id"] if baseline_task else None
         task["is_baseline"] = bool(task.get("site_id")) and not baseline_task
-    return templates.TemplateResponse(request, "compare.html", {"title": "对比结果", "task": task})
+    return templates.TemplateResponse(request, "compare.html", {"title": "对比结果", "nav": "history", "task": task})
 
 
 def _baseline_for(conn, task, user=None):
@@ -452,16 +563,16 @@ def register(request: Request, username: str = Form(...), password: str = Form(.
             (uid, username, auth.hash_password(password), now_iso()),
         )
     token = auth.create_session(uid)
-    return _set_session_cookie(RedirectResponse("/me", status_code=303), token)
+    return _set_session_cookie(RedirectResponse("/", status_code=303), token)
 
 
 @app.get("/login", response_class=HTMLResponse)
-def login_page(request: Request, next: str = "/me"):
+def login_page(request: Request, next: str = "/"):
     return templates.TemplateResponse(request, "login.html", {"title": "登录", "error": None, "next": next})
 
 
 @app.post("/login")
-def login(request: Request, username: str = Form(...), password: str = Form(...), next: str = Form("/me")):
+def login(request: Request, username: str = Form(...), password: str = Form(...), next: str = Form("/")):
     with db_session() as conn:
         row = conn.execute("SELECT id, password_hash FROM users WHERE username = ?", (username.strip(),)).fetchone()
     if not row or not auth.verify_password(password, row["password_hash"]):
@@ -469,7 +580,7 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
             request, "login.html", {"title": "登录", "error": "用户名或密码不正确", "next": next}, status_code=401
         )
     if not next.startswith("/") or next.startswith("//"):
-        next = "/me"
+        next = "/"
     token = auth.create_session(row["id"])
     return _set_session_cookie(RedirectResponse(next, status_code=303), token)
 
@@ -496,7 +607,7 @@ def me_page(request: Request):
     return templates.TemplateResponse(
         request,
         "me.html",
-        {"title": "个人中心", "tasks": mine, "scheduled": scheduled, "legacy": legacy, "owned_sites": owned_sites},
+        {"title": "个人中心", "nav": "me", "tasks": mine, "scheduled": scheduled, "legacy": legacy, "owned_sites": owned_sites},
     )
 
 

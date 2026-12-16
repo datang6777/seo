@@ -1,44 +1,89 @@
 {% extends "base.html" %}
+{% block crumb %}<span>任务</span> / <a href="/tasks/{{ task.id }}">详情</a> / <strong>结果</strong>{% endblock %}
 {% block content %}
-<div class="card">
-  <h1>审计结果</h1>
-  <p class="muted">{{ task.url }} · 任务 {{ task.id }}</p>
-  <div class="score">{{ task.health_score }} <span style="font-size:1rem;color:#94a3b8">/ 100</span></div>
-  {% if task.scores and task.scores.top_findings %}
-  <p>主要发现：</p>
-  <ul>{% for t in task.scores.top_findings %}<li>{{ t }}</li>{% endfor %}</ul>
-  {% endif %}
-  <div class="row">
-    <a class="btn" href="/tasks/{{ task.id }}/files/report.html">网页报告</a>
-    <a class="btn secondary" href="/tasks/{{ task.id }}/files/report.pdf">PDF</a>
-    <a class="btn secondary" href="/tasks/{{ task.id }}/files/action-plan.md">行动计划</a>
-    <a class="btn secondary" href="/tasks/{{ task.id }}/compare">对比页</a>
+<div class="page-head">
+  <div>
+    <h1>审计结果</h1>
+    <p>{{ task.url }} · <span class="mono">{{ task.id }}</span></p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <a class="btn btn-primary" href="/tasks/{{ task.id }}/files/report.html">网页报告</a>
+    <a class="btn" href="/tasks/{{ task.id }}/files/report.pdf">PDF</a>
+    <a class="btn" href="/tasks/{{ task.id }}/files/action-plan.md">行动计划</a>
+    <a class="btn" href="/tasks/{{ task.id }}/compare">对比</a>
   </div>
 </div>
-<div class="card">
-  <h2>7 类得分</h2>
-  <div class="grid">
-  {% for c in task.scores.categories or [] %}
-    <div class="cat"><div class="muted">{{ c.name }}</div><div style="font-size:1.4rem;font-weight:700">{{ c.score }}</div><div class="muted">权重 {{ c.weight }}</div></div>
-  {% endfor %}
-  </div>
+
+<div class="steps">
+  <div class="step done"><div class="dot">1</div><div class="lab">排队</div></div>
+  <div class="step done"><div class="dot">2</div><div class="lab">抓取</div></div>
+  <div class="step done"><div class="dot">3</div><div class="lab">检查</div></div>
+  <div class="step done"><div class="dot">4</div><div class="lab">生成报告</div></div>
+  <div class="step done active"><div class="dot">5</div><div class="lab">完成</div></div>
 </div>
-<div class="card">
-  <h2>发现</h2>
-  <table>
-    <thead><tr><th>级别</th><th>类别</th><th>标题</th><th>建议</th></tr></thead>
-    <tbody>
-    {% for f in task.findings %}
-      {% if f.severity != 'info' %}
-      <tr>
-        <td>{{ f.severity }}</td>
-        <td>{{ f.category }}</td>
-        <td>{{ f.title }}<div class="muted">{{ f.evidence }}</div></td>
-        <td>{{ f.recommendation }}</td>
-      </tr>
+
+<div class="detail-layout">
+  <div>
+    <div class="card card-pad">
+      <div class="panel-title"><h2>健康分</h2><span class="tag tag-green">已完成</span></div>
+      <div class="score-big">{{ task.health_score }} <span style="font-size:1rem;color:#94a3b8;font-weight:600">/ 100</span></div>
+      {% if task.scores and task.scores.top_findings %}
+      <p style="margin:14px 0 6px;font-weight:650">主要发现</p>
+      <ul style="margin:0;padding-left:18px;font-size:13px">
+        {% for t in task.scores.top_findings %}<li>{{ t }}</li>{% endfor %}
+      </ul>
       {% endif %}
-    {% endfor %}
-    </tbody>
-  </table>
+    </div>
+    <div class="card card-pad" style="margin-top:16px">
+      <div class="panel-title"><h2>7 类得分</h2></div>
+      <div class="stat-grid" style="margin:0">
+        {% for c in task.scores.categories or [] %}
+        <div class="stat-card">
+          <div class="label">{{ c.name }}</div>
+          <div class="value" style="font-size:22px">{{ c.score }}</div>
+          <div class="hint">权重 {{ c.weight }}</div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+  <div class="card card-pad">
+    <div class="panel-title"><h2>任务摘要</h2></div>
+    <div class="info-grid">
+      <div class="k">完成时间</div><div class="v">{{ task.finished_at or '—' }}</div>
+      <div class="k">来源</div><div class="v">{{ task.source }}</div>
+      <div class="k">阶段</div><div class="v">全部完成</div>
+    </div>
+    <div class="log-box" style="margin-top:14px;max-height:280px">报告已生成
+- report.html / report.pdf / action-plan.md
+可下载上方附件，或进入对比页查看相对基线变化。</div>
+  </div>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <div class="card-pad" style="padding-bottom:8px"><div class="panel-title"><h2>发现</h2></div></div>
+  <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th>级别</th><th>类别</th><th>标题</th><th>建议</th></tr></thead>
+      <tbody>
+      {% for f in task.findings %}
+        {% if f.severity != 'info' %}
+        <tr>
+          <td>
+            {% if f.severity in ['critical','error','high'] %}<span class="tag tag-red">{{ f.severity }}</span>
+            {% elif f.severity in ['warn','warning','medium'] %}<span class="tag tag-amber">{{ f.severity }}</span>
+            {% else %}<span class="tag tag-slate">{{ f.severity }}</span>{% endif %}
+          </td>
+          <td>{{ f.category }}</td>
+          <td>{{ f.title }}<div class="muted">{{ f.evidence }}</div></td>
+          <td>{{ f.recommendation }}</td>
+        </tr>
+        {% endif %}
+      {% else %}
+        <tr><td colspan="4"><div class="empty">无发现问题条目</div></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </div>
 {% endblock %}

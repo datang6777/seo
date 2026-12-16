@@ -3,25 +3,59 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>{{ title }}</title>
+<title>{% block title %}{{ title or '极光效能部 SEO 优化站' }}{% endblock %}</title>
 <link rel="stylesheet" href="/static/style.css"/>
+{% block head %}{% endblock %}
 </head>
 <body>
-<div class="wrap">
-<nav>
-  <a href="/">首页</a>
-  <a href="/sites">站点</a>
-  {% if user %}
-  <a href="/tasks">历史</a>
-  <a href="/me">个人中心</a>
-  <span class="muted">{{ user.username }}{% if user.is_internal %}（内部账号）{% endif %}</span>
-  <form method="post" action="/logout" style="display:inline"><button class="secondary" type="submit" style="padding:4px 10px">退出</button></form>
-  {% else %}
-  <a href="/login">登录</a>
-  <a href="/register">注册</a>
-  {% endif %}
-</nav>
+{% if user %}
+<div class="app-shell">
+  <aside class="sidebar">
+    <a class="logo" href="/">
+      <div class="logo-mark">SEO</div>
+      <div>
+        <strong>SEO 优化站</strong>
+        <small>极光效能部</small>
+      </div>
+    </a>
+    <div class="nav-section">导航</div>
+    <a class="nav-item {% if nav=='home' %}active{% endif %}" href="/"><span class="ico">▣</span>首页概览</a>
+    <a class="nav-item {% if nav=='check' %}active{% endif %}" href="/check"><span class="ico">＋</span>开始检查</a>
+    <a class="nav-item {% if nav=='sites' %}active{% endif %}" href="/sites"><span class="ico">◎</span>站点</a>
+    <a class="nav-item {% if nav=='history' %}active{% endif %}" href="/tasks"><span class="ico">≡</span>历史</a>
+    <a class="nav-item {% if nav=='me' %}active{% endif %}" href="/me"><span class="ico">☺</span>个人中心</a>
+    <div class="sidebar-foot">
+      <div class="user">{{ user.username }}{% if user.is_internal %} · 内部{% endif %}</div>
+      <div class="meta">报告仅本人可见</div>
+      <form method="post" action="/logout" style="margin-top:10px">
+        <button class="btn btn-sm" type="submit" style="width:100%;background:#1e293b;border-color:#334155;color:#e2e8f0">退出登录</button>
+      </form>
+    </div>
+  </aside>
+  <div class="main-wrap">
+    <header class="topbar">
+      <div class="crumb">{% block crumb %}<strong>{{ title or '' }}</strong>{% endblock %}</div>
+      <div class="topbar-actions">
+        <a class="btn btn-primary btn-sm" href="/check">＋ 开始检查</a>
+      </div>
+    </header>
+    <main class="content">
+{% else %}
+<header class="topbar">
+  <div class="crumb"><strong>极光效能部 SEO 优化站</strong></div>
+  <div class="topbar-actions">
+    <a class="btn" href="/login">登录</a>
+    <a class="btn btn-primary" href="/register">注册</a>
+  </div>
+</header>
+<main class="content">
+{% endif %}
 {% block content %}{% endblock %}
+</main>
+{% if user %}
+  </div>
 </div>
+{% endif %}
+{% block scripts %}{% endblock %}
 </body>
 </html>

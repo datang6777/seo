@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block crumb %}<span>检查</span> / <strong>新建</strong>{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>开始检查</h1>
+    <p>提交一次 SEO 审计。全局同时只执行一个任务，其余进入排队。</p>
+  </div>
+</div>
+{% if not user %}
+<div class="alert alert-info">请先 <a href="/login?next=/check">登录</a> 后再提交。检测与报告只对你自己可见。</div>
+{% endif %}
+<div class="card card-pad modal-card">
+  <div class="panel-title"><h2>新建检测任务</h2><span>只读检查 · 公开网址</span></div>
+  <form method="post" action="/audits" class="form-grid">
+    <div class="row">
+      <label for="url">目标网址</label>
+      <input id="url" name="url" placeholder="https://example.com/" required />
+      <div class="hint">仅允许公开 http/https，拒绝本机、内网与云元数据地址。</div>
+    </div>
+    <div class="row">
+      <label for="site_id">归属站点（可选）</label>
+      <select id="site_id" name="site_id">
+        <option value="">临时检查（不登记）</option>
+        {% for s in sites %}
+        <option value="{{ s.id }}">{{ s.project_code }} {{ s.name }} — {{ s.url }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="row" style="display:flex;gap:10px;justify-content:flex-end;margin-top:8px">
+      <a class="btn" href="/">取消</a>
+      <button class="btn btn-primary" type="submit" {% if not user %}disabled title="请先登录"{% endif %}>提交检测</button>
+    </div>
+  </form>
+</div>
+<div class="card card-pad" style="max-width:640px;margin:16px auto 0">
+  <div class="panel-title"><h2>说明</h2></div>
+  <ul class="muted" style="margin:0;padding-left:18px;font-size:13px">
+    <li>只读检查，不登录目标站，不提交表单，不提交 IndexNow。</li>
+    <li>写报告 key 未配置时仍会出模板报告（网页 / PDF / 行动计划）。</li>
+    <li>同站点若已有未完成任务，会复用或提示稍后再试，不会并行重复跑。</li>
+  </ul>
+</div>
+{% endblock %}

@@ -1,42 +1,67 @@
 {% extends "base.html" %}
+{% block crumb %}<span>任务</span> / <a href="/tasks/{{ task.id }}">详情</a> / <strong>对比</strong>{% endblock %}
 {% block content %}
-<div class="card">
-  <h1>对比结果</h1>
-  <p class="muted">任务 {{ task.id }} · {{ task.url }}</p>
+<div class="page-head">
+  <div>
+    <h1>对比结果</h1>
+    <p>{{ task.url }} · <span class="mono">{{ task.id }}</span></p>
+  </div>
+  <a class="btn" href="/tasks/{{ task.id }}/result">返回结果</a>
+</div>
+
+<div class="card card-pad">
   {% if task.status != 'completed' %}
     <p>任务尚未完成，完成后才能对比。</p>
   {% elif task.is_baseline %}
-    <p>这是该站点第一次成功的结果，作为基线。下一次成功审计后，这里会显示与它的对比。</p>
+    <div class="alert alert-info">这是该站点第一次成功的结果，作为基线。下一次成功审计后，这里会显示与它的对比。</div>
   {% elif not task.compare %}
-    <p>本次还没有可对比的上一次成功结果。</p>
+    <p class="muted">本次还没有可对比的上一次成功结果。</p>
   {% elif task.compare.comparable is sameas false %}
-    <p class="badge warn">不可直接对比</p>
-    <p>{{ task.compare.note }}</p>
+    <div class="alert alert-info"><strong>不可直接对比</strong><br/>{{ task.compare.note }}</div>
   {% else %}
-    <p class="muted">对比基准：{{ task.compare.baseline_task_id }}</p>
-    {% if task.compare.note %}<p class="badge warn">{{ task.compare.note }}</p>{% endif %}
-    <p>健康分：{{ task.compare.baseline_health_score }} → {{ task.compare.current_health_score }}
+    <div class="panel-title">
+      <h2>健康分变化</h2>
+      <span>基准 {{ task.compare.baseline_task_id }}</span>
+    </div>
+    {% if task.compare.note %}<div class="alert alert-info">{{ task.compare.note }}</div>{% endif %}
+    <p style="font-size:18px;margin:0 0 16px">
+      <strong>{{ task.compare.baseline_health_score }}</strong> → <strong>{{ task.compare.current_health_score }}</strong>
       （{% if task.compare.health_delta > 0 %}+{% endif %}{{ task.compare.health_delta }}）
-      {% if task.compare.stable %}<span class="badge ok">稳定</span>
-      {% elif task.compare.health_delta < 0 %}<span class="badge bad">变差</span>{% endif %}
+      {% if task.compare.stable %}<span class="tag tag-green">稳定</span>
+      {% elif task.compare.health_delta < 0 %}<span class="tag tag-red">变差</span>
+      {% else %}<span class="tag tag-blue">提升</span>{% endif %}
     </p>
-    <h2>分类变化</h2>
-    <table>
-      <thead><tr><th>类别</th><th>基线</th><th>本次</th><th>变化</th></tr></thead>
-      <tbody>
-      {% for c in task.compare.category_deltas %}
-        <tr><td>{{ c.name }}</td><td>{{ c.baseline }}</td><td>{{ c.current }}</td><td>{{ c.delta }}</td></tr>
-      {% endfor %}
-      </tbody>
-    </table>
-    <h2>新增问题</h2>
-    <ul>{% for f in task.compare.new_issues %}<li>[{{ f.severity }}] {{ f.title }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul>
-    <h2>已消失问题</h2>
-    <ul>{% for f in task.compare.resolved_issues %}<li>[{{ f.severity }}] {{ f.title }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul>
-    <h2>变严重的问题</h2>
-    <ul>{% for w in task.compare.worsened_issues or [] %}<li>{{ w.current.title }}：{{ w.baseline.severity }} → {{ w.current.severity }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul>
-    <h2>仍在的问题</h2>
-    <ul>{% for f in task.compare.lingering_issues %}<li>[{{ f.severity }}] {{ f.title }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul>
+    <div class="table-wrap">
+      <table class="data">
+        <thead><tr><th>类别</th><th>基线</th><th>本次</th><th>变化</th></tr></thead>
+        <tbody>
+        {% for c in task.compare.category_deltas %}
+          <tr><td>{{ c.name }}</td><td>{{ c.baseline }}</td><td>{{ c.current }}</td><td>{{ c.delta }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
   {% endif %}
 </div>
+
+{% if task.compare and task.compare.comparable is not sameas false and not task.is_baseline and task.compare %}
+<div class="grid-2" style="margin-top:16px">
+  <div class="card card-pad">
+    <div class="panel-title"><h2>新增问题</h2></div>
+    <ul style="margin:0;padding-left:18px;font-size:13px">{% for f in task.compare.new_issues %}<li>[{{ f.severity }}] {{ f.title }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul>
+  </div>
+  <div class="card card-pad">
+    <div class="panel-title"><h2>已消失问题</h2></div>
+    <ul style="margin:0;padding-left:18px;font-size:13px">{% for f in task.compare.resolved_issues %}<li>[{{ f.severity }}] {{ f.title }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul>
+  </div>
+  <div class="card card-pad">
+    <div class="panel-title"><h2>变严重的问题</h2></div>
+    <ul style="margin:0;padding-left:18px;font-size:13px">{% for w in task.compare.worsened_issues or [] %}<li>{{ w.current.title }}：{{ w.baseline.severity }} → {{ w.current.severity }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul>
+  </div>
+  <div class="card card-pad">
+    <div class="panel-title"><h2>仍在的问题</h2></div>
+    <ul style="margin:0;padding-left:18px;font-size:13px">{% for f in task.compare.lingering_issues %}<li>[{{ f.severity }}] {{ f.title }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul>
+  </div>
+</div>
+{% endif %}
 {% endblock %}

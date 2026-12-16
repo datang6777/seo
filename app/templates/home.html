@@ -1,31 +1,156 @@
 {% extends "base.html" %}
+{% block crumb %}<span>首页</span> / <strong>概览</strong>{% endblock %}
 {% block content %}
-<div class="card">
-  <h1>极光效能部SEO优化站</h1>
-  <p class="muted">输入公开网址，排队做一次 SEO 检查。大约 10–15 分钟，可离开后从历史回来看结果。一次只执行一个审计。</p>
-  {% if not user %}<p class="badge warn">请先 <a href="/login">登录</a> 或 <a href="/register">注册</a>，登录后提交的检测和报告只对你自己可见。</p>{% endif %}
-  <form method="post" action="/audits">
-    <label>网址（http/https）</label>
-    <input name="url" placeholder="https://example.com/" required/>
-    <label>归属站点（可选）</label>
-    <select name="site_id">
-      <option value="">临时检查（不登记）</option>
-      {% for s in sites %}
-      <option value="{{ s.id }}">{{ s.project_code }} {{ s.name }} — {{ s.url }}</option>
-      {% endfor %}
-    </select>
-    <div class="row" style="margin-top:12px">
-      <button type="submit">开始审计</button>
-      <a class="btn secondary" href="/sites">管理站点</a>
+{% if not user %}
+<div class="card card-pad" style="max-width:720px;margin:40px auto;text-align:center">
+  <h1 style="margin-top:0">极光效能部 SEO 优化站</h1>
+  <p class="muted">请先登录后查看概览并提交检测。报告按用户隔离，仅本人可见。</p>
+  <div style="display:flex;gap:10px;justify-content:center;margin-top:18px">
+    <a class="btn btn-primary" href="/login">登录</a>
+    <a class="btn" href="/register">注册</a>
+  </div>
+</div>
+{% else %}
+<div class="page-head">
+  <div>
+    <h1>首页概览</h1>
+    <p>基于你可见的检测与站点数据（不含其他账号）</p>
+  </div>
+  <a class="btn btn-primary" href="/check">＋ 开始检查</a>
+</div>
+
+<div class="stat-grid">
+  <div class="stat-card blue">
+    <div class="label">检测总数</div>
+    <div class="value">{{ stats.total }}</div>
+    <div class="hint">你可见的全部任务</div>
+  </div>
+  <div class="stat-card amber">
+    <div class="label">进行中</div>
+    <div class="value">{{ stats.in_progress }}</div>
+    <div class="hint">排队 + 执行中</div>
+  </div>
+  <div class="stat-card green">
+    <div class="label">已完成</div>
+    <div class="value">{{ stats.completed }}</div>
+    <div class="hint">平均分 {{ stats.avg_score if stats.avg_score is not none else '—' }}</div>
+  </div>
+  <div class="stat-card slate">
+    <div class="label">我的站点</div>
+    <div class="value">{{ stats.sites }}</div>
+    <div class="hint">已登记 {{ stats.sites }} 个</div>
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="card card-pad">
+    <div class="panel-title">
+      <h2>近 14 天完成趋势</h2>
+      <span>按完成日统计</span>
     </div>
-  </form>
+    <div class="chart-box">
+      <canvas id="trendChart" height="220"></canvas>
+    </div>
+    {% if not trend_labels %}<div class="empty">暂无已完成记录</div>{% endif %}
+  </div>
+  <div class="card card-pad">
+    <div class="panel-title">
+      <h2>状态分布</h2>
+      <span>当前可见任务</span>
+    </div>
+    <div class="chart-box">
+      <canvas id="statusChart" height="220"></canvas>
+    </div>
+    <div class="kv-list" style="margin-top:12px">
+      <div class="item"><span>排队</span><strong>{{ stats.queued }}</strong></div>
+      <div class="item"><span>执行中</span><strong>{{ stats.running }}</strong></div>
+      <div class="item"><span>已完成</span><strong>{{ stats.completed }}</strong></div>
+      <div class="item"><span>失败</span><strong>{{ stats.failed }}</strong></div>
+    </div>
+  </div>
 </div>
-<div class="card">
-  <h2>说明</h2>
-  <ul class="muted">
-    <li>只读检查，不登录目标站，不提交表单，不提交 IndexNow。</li>
-    <li>只允许公开 http/https，拒绝本机、内网和云主机元数据地址。</li>
-    <li>写报告 key 未配置时仍会出模板报告（网页 / PDF / 行动计划）。</li>
-  </ul>
+
+<div class="card" style="margin-top:16px">
+  <div class="card-pad" style="padding-bottom:8px">
+    <div class="panel-title">
+      <h2>最近任务</h2>
+      <a href="/tasks">查看全部</a>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table class="data">
+      <thead>
+        <tr><th>时间</th><th>网址</th><th>来源</th><th>状态</th><th>健康分</th><th></th></tr>
+      </thead>
+      <tbody>
+      {% for t in recent %}
+        <tr>
+          <td>{{ t.created_at }}</td>
+          <td title="{{ t.url }}">{{ t.url[:48] }}{% if t.url|length > 48 %}…{% endif %}</td>
+          <td>{{ t.source }}</td>
+          <td>
+            {% if t.status=='completed' %}<span class="tag tag-green">已完成</span>
+            {% elif t.status=='failed' %}<span class="tag tag-red">失败</span>
+            {% elif t.status=='running' %}<span class="tag tag-amber">执行中</span>
+            {% else %}<span class="tag tag-slate">排队</span>{% endif %}
+          </td>
+          <td>{{ t.health_score if t.health_score is not none else '—' }}</td>
+          <td><a href="/tasks/{{ t.id }}">打开</a></td>
+        </tr>
+      {% else %}
+        <tr><td colspan="6"><div class="empty">还没有任务，去开始一次检查吧</div></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if user and trend_labels %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+(function(){
+  const labels = {{ trend_labels|tojson }};
+  const values = {{ trend_values|tojson }};
+  const ctx = document.getElementById('trendChart');
+  if (ctx) {
+    new Chart(ctx, {
+      type: 'line',
+      data: { labels, datasets: [{ label: '完成数', data: values, borderColor: '#3b82f6', backgroundColor: 'rgba(59,130,246,.12)', fill: true, tension: .35 }] },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } }
+    });
+  }
+  const sctx = document.getElementById('statusChart');
+  if (sctx) {
+    new Chart(sctx, {
+      type: 'doughnut',
+      data: {
+        labels: ['排队','执行中','已完成','失败'],
+        datasets: [{ data: [{{ stats.queued }}, {{ stats.running }}, {{ stats.completed }}, {{ stats.failed }}], backgroundColor: ['#94a3b8','#f59e0b','#10b981','#ef4444'] }]
+      },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } } }
+    });
+  }
+})();
+</script>
+{% elif user %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+(function(){
+  const sctx = document.getElementById('statusChart');
+  if (sctx) {
+    new Chart(sctx, {
+      type: 'doughnut',
+      data: {
+        labels: ['排队','执行中','已完成','失败'],
+        datasets: [{ data: [{{ stats.queued }}, {{ stats.running }}, {{ stats.completed }}, {{ stats.failed }}], backgroundColor: ['#94a3b8','#f59e0b','#10b981','#ef4444'] }]
+      },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } } }
+    });
+  }
+})();
+</script>
+{% endif %}
 {% endblock %}
