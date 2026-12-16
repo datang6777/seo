@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h1>个人中心</h1>
+  <p class="muted">用户：{{ user.username }}{% if user.is_internal %}（内部账号）{% endif %}</p>
+  <p>我登记的站点：{% if owned_sites %}{% for s in owned_sites %}{{ s.name }}（{{ s.url }}）{% if not loop.last %}、{% endif %}{% endfor %}{% else %}暂无{% endif %}</p>
+</div>
+<div class="card">
+  <h2>我提交的检测</h2>
+  <table>
+    <thead><tr><th>提交时间</th><th>网址</th><th>状态</th><th>健康分</th><th>报告</th></tr></thead>
+    <tbody>
+    {% for t in tasks %}
+      <tr>
+        <td>{{ t.created_at }}</td>
+        <td>{{ t.url }}</td>
+        <td>{{ t.status }}</td>
+        <td>{{ t.health_score if t.health_score is not none else '—' }}</td>
+        <td>
+          <a href="/tasks/{{ t.id }}">任务</a>
+          {% if t.status == 'completed' %}
+           · <a href="/tasks/{{ t.id }}/result">结果</a>
+           · <a href="/tasks/{{ t.id }}/compare">对比</a>
+           · <a href="/tasks/{{ t.id }}/files/report.pdf">PDF</a>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="muted">还没有提交过检测。</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+<div class="card">
+  <h2>我登记站点的定时巡检</h2>
+  <p class="muted">定时巡检没有提交人，结果归到站点，只对站点登记人显示。</p>
+  <table>
+    <thead><tr><th>时间</th><th>站点</th><th>状态</th><th>健康分</th><th></th></tr></thead>
+    <tbody>
+    {% for t in scheduled %}
+      <tr>
+        <td>{{ t.created_at }}</td>
+        <td>{{ t.site_name or t.url }}</td>
+        <td>{{ t.status }}</td>
+        <td>{{ t.health_score if t.health_score is not none else '—' }}</td>
+        <td><a href="/tasks/{{ t.id }}">任务</a>{% if t.status == 'completed' %} · <a href="/tasks/{{ t.id }}/result">结果</a> · <a href="/tasks/{{ t.id }}/compare">对比</a>{% endif %}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="muted">暂无</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if user.is_internal %}
+<div class="card">
+  <h2>内部数据（无归属的旧记录）</h2>
+  <p class="muted">这些是加入登录功能之前产生的检测记录，没有归属用户，只对内部账号显示。</p>
+  <table>
+    <thead><tr><th>时间</th><th>网址</th><th>来源</th><th>状态</th><th>健康分</th><th></th></tr></thead>
+    <tbody>
+    {% for t in legacy %}
+      <tr>
+        <td>{{ t.created_at }}</td>
+        <td>{{ t.url }}</td>
+        <td>{{ t.source }}</td>
+        <td>{{ t.status }}</td>
+        <td>{{ t.health_score if t.health_score is not none else '—' }}</td>
+        <td><a href="/tasks/{{ t.id }}">任务</a>{% if t.status == 'completed' %} · <a href="/tasks/{{ t.id }}/result">结果</a> · <a href="/tasks/{{ t.id }}/compare">对比</a>{% endif %}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">暂无</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

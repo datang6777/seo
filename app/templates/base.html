@@ -11,7 +11,15 @@
 <nav>
   <a href="/">首页</a>
   <a href="/sites">站点</a>
+  {% if user %}
   <a href="/tasks">历史</a>
+  <a href="/me">个人中心</a>
+  <span class="muted">{{ user.username }}{% if user.is_internal %}（内部账号）{% endif %}</span>
+  <form method="post" action="/logout" style="display:inline"><button class="secondary" type="submit" style="padding:4px 10px">退出</button></form>
+  {% else %}
+  <a href="/login">登录</a>
+  <a href="/register">注册</a>
+  {% endif %}
 </nav>
 {% block content %}{% endblock %}
 </div>

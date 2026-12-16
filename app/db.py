@@ -76,10 +76,37 @@ def connect(settings: Optional[Settings] = None) -> sqlite3.Connection:
     return conn
 
 
+AUTH_SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  is_internal INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+"""
+
+
+def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+
 def init_db(settings: Optional[Settings] = None) -> None:
     settings = settings or get_settings()
     with connect(settings) as conn:
         conn.executescript(SCHEMA)
+        conn.executescript(AUTH_SCHEMA)
+        # 旧库平滑加列；旧任务 owner_user_id 为空，表示没有归属用户
+        if "owner_user_id" not in _columns(conn, "tasks"):
+            conn.execute("ALTER TABLE tasks ADD COLUMN owner_user_id TEXT")
+        if "owner_user_id" not in _columns(conn, "sites"):
+            conn.execute("ALTER TABLE sites ADD COLUMN owner_user_id TEXT")
         conn.commit()
 
 
@@ -236,16 +263,17 @@ def create_task(
     normalized_host: str,
     source: str,
     site_id: Optional[str] = None,
+    owner_user_id: Optional[str] = None,
 ) -> dict[str, Any]:
     tid = new_id("task")
     ts = now_iso()
     priority = 10 if source == "manual" else 100
     conn.execute(
         """
-        INSERT INTO tasks(id, site_id, url, normalized_host, source, status, stage, priority, created_at)
-        VALUES (?, ?, ?, ?, ?, 'queued', 'queued', ?, ?)
+        INSERT INTO tasks(id, site_id, url, normalized_host, source, status, stage, priority, created_at, owner_user_id)
+        VALUES (?, ?, ?, ?, ?, 'queued', 'queued', ?, ?, ?)
         """,
-        (tid, site_id, url, normalized_host, source, priority, ts),
+        (tid, site_id, url, normalized_host, source, priority, ts, owner_user_id),
     )
     task = get_task(conn, tid)
     assert task

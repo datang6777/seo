@@ -3,6 +3,7 @@
 <div class="card">
   <h1>极光效能部SEO优化站</h1>
   <p class="muted">输入公开网址，排队做一次 SEO 检查。大约 10–15 分钟，可离开后从历史回来看结果。一次只执行一个审计。</p>
+  {% if not user %}<p class="badge warn">请先 <a href="/login">登录</a> 或 <a href="/register">注册</a>，登录后提交的检测和报告只对你自己可见。</p>{% endif %}
   <form method="post" action="/audits">
     <label>网址（http/https）</label>
     <input name="url" placeholder="https://example.com/" required/>
