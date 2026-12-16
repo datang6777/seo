@@ -46,6 +46,36 @@ class Settings(BaseSettings):
     # 登录限速：窗口内失败达到次数后锁定
     login_max_failures: int = 5
     login_lock_minutes: int = 15
+    # ---- 关键词排名跟踪 ----
+    # SERP API 接入点：endpoint 支持 {keyword}/{engine}/{domain} 占位符，
+    # 期望返回 JSON：{"position": 3, "url": "https://..."} 或 {"results": [{"url": ...}, ...]}
+    serp_api_endpoint: str = ""
+    serp_api_key: str = Field(default="", repr=False)
+    # 公开搜索结果页尽力抓取（不稳定、可能被搜索引擎拦截）；默认关闭，需显式开启
+    serp_scrape_enabled: bool = False
+    rank_check_interval_hours: int = 24
+    # 排名下跌达到该名次触发 webhook 告警
+    rank_alert_drop: int = 5
+    # ---- 收录监控 ----
+    # 百度搜索资源平台 token（预留接入点；百度无公开收录量查询 API，配了也仅作标注）
+    baidu_zz_token: str = Field(default="", repr=False)
+    # Google Search Console OAuth access token + 站点属性（sc-domain:example.com 或 https://example.com/）
+    gsc_access_token: str = Field(default="", repr=False)
+    gsc_site_url: str = ""
+    # site: 查询尽力抓取估算收录量（不稳定）；默认关闭，需显式开启
+    index_scrape_enabled: bool = False
+    index_check_interval_hours: int = 24
+    # 收录量骤降比例阈值（0.3 = 跌超 30% 告警）
+    index_alert_drop_ratio: float = 0.3
+    # ---- 外链分析 ----
+    # Common Crawl 索引尽力查询（免费公开索引；失败自动降级标注）
+    common_crawl_enabled: bool = True
+    link_sample_pages: int = 5
+    link_dead_check_limit: int = 30
+    # ---- 报告分享 ----
+    share_default_days: int = 7
+    # ---- 小工具 ----
+    tool_link_limit: int = 50
 
     @property
     def db_path(self) -> Path:

@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <div class="eyebrow">TOOLS</div>
+    <h1>SEO 小工具</h1>
+    <p>免登录，打开即用；抓取类工具只访问公开网址并限量探活</p>
+  </div>
+</div>
+
+<div class="tool-grid">
+  {% for key, name, desc in tools %}
+  <a class="feature-card {% if tool==key %}tool-active{% endif %}" href="/tools/{{ key }}">
+    <h3>{{ name }}</h3><p>{{ desc }}</p>
+  </a>
+  {% endfor %}
+</div>
+
+{% if tool %}
+<div class="card" style="margin-top:16px">
+  <div class="card-head"><h2 class="section-title">{{ title }}</h2></div>
+  <div class="card-pad">
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+
+  {% if tool == 'meta' %}
+  <form method="post" action="/tools/meta" id="metaForm">
+    <div class="form-item"><label>页面标题</label><div><input name="title" id="metaTitle" value="{{ form.title or '' }}" placeholder="输入 title" oninput="metaPreview()"/></div></div>
+    <div class="form-item"><label>Meta 描述</label><div><textarea name="description" id="metaDesc" rows="3" style="width:100%;height:auto;padding:8px 11px;border:1px solid #dcdfe6;border-radius:6px" placeholder="输入 meta description" oninput="metaPreview()">{{ form.description or '' }}</textarea></div></div>
+    <div class="form-item"><label>页面 URL</label><div><input name="url" id="metaUrl" value="{{ form.url or '' }}" placeholder="https://example.com/page" oninput="metaPreview()"/></div></div>
+    <div class="form-foot" style="border:0;background:none;padding:0"><button class="btn btn-primary" type="submit">检查长度</button></div>
+  </form>
+  <h3 style="margin:18px 0 8px">搜索结果预览（SERP）</h3>
+  <div class="serp-preview">
+    <div class="serp-url" id="serpUrl">{{ form.url or 'https://example.com/page' }}</div>
+    <div class="serp-title" id="serpTitle">{{ form.title or '页面标题会显示在这里' }}</div>
+    <div class="serp-desc" id="serpDesc">{{ form.description or '页面描述会显示在这里，建议 120–160 字符，包含核心关键词与行动号召。' }}</div>
+  </div>
+  {% if result %}
+  <ul class="plain" style="margin-top:14px">
+    <li>标题 {{ result.title_chars }} 字符（约 {{ result.title_px }}px）{% if result.title_truncated %}，<b>可能被截断</b>{% endif %}</li>
+    <li>描述 {{ result.desc_chars }} 字符（约 {{ result.desc_px }}px）{% if result.desc_truncated %}，<b>可能被截断</b>{% endif %}</li>
+    {% for i in result.issues %}<li><span class="tag {% if i.level=='high' %}tag-red{% elif i.level=='medium' %}tag-amber{% else %}tag-slate{% endif %}">{{ i.level|cn }}</span> {{ i.text }}</li>{% endfor %}
+    {% if not result.issues %}<li><span class="tag tag-green">通过</span> 标题与描述长度合理</li>{% endif %}
+  </ul>
+  {% endif %}
+  <script>
+  function metaPreview(){
+    var t=document.getElementById('metaTitle').value, d=document.getElementById('metaDesc').value, u=document.getElementById('metaUrl').value;
+    document.getElementById('serpTitle').textContent=t||'页面标题会显示在这里';
+    document.getElementById('serpDesc').textContent=d||'页面描述会显示在这里，建议 120–160 字符。';
+    document.getElementById('serpUrl').textContent=u||'https://example.com/page';
+  }
+  </script>
+
+  {% elif tool == 'dead-links' %}
+  <form method="post" action="/tools/dead-links">
+    <div class="form-item"><label>页面网址</label><div><input name="page_url" value="{{ form.page_url or '' }}" placeholder="https://example.com/（提取该页全部链接探活）"/></div></div>
+    <div class="form-item"><label>或 URL 列表</label><div><textarea name="url_list" rows="5" style="width:100%;height:auto;padding:8px 11px;border:1px solid #dcdfe6;border-radius:6px" placeholder="每行一个 URL">{{ form.url_list or '' }}</textarea>
+    <div class="hint">每次最多检查配置上限条数，内网/本机地址会被拒绝。</div></div></div>
+    <div class="form-foot" style="border:0;background:none;padding:0"><button class="btn btn-primary" type="submit">开始探活</button></div>
+  </form>
+  {% if result %}
+  <p style="margin-top:14px">共发现 {{ result.total_found }} 条链接，检查 {{ result.checked|length }} 条（上限 {{ result.limit }}），死链 <b>{{ result.dead|length }}</b> 条。</p>
+  <div class="table-wrap"><table class="data"><thead><tr><th>URL</th><th>状态</th><th>说明</th></tr></thead><tbody>
+    {% for c in result.checked %}
+    <tr><td class="wrap mono">{{ c.url }}</td>
+      <td>{% if c.ok %}<span class="tag tag-green">{{ c.status }}</span>{% else %}<span class="tag tag-red">{{ c.status or '失败' }}</span>{% endif %}</td>
+      <td class="wrap">{{ c.note }}</td></tr>
+    {% endfor %}
+  </tbody></table></div>
+  {% endif %}
+
+  {% elif tool == 'robots' %}
+  <form method="post" action="/tools/robots">
+    <input type="hidden" name="mode" value="check"/>
+    <div class="form-item"><label>站点网址</label><div><input name="url" value="{{ form.url or '' }}" placeholder="https://example.com/"/></div></div>
+    <div class="form-foot" style="border:0;background:none;padding:0"><button class="btn btn-primary" type="submit">检查 robots.txt</button></div>
+  </form>
+  {% if result and result.groups is defined %}
+  <p style="margin-top:14px">{{ result.robots_url }} · HTTP {{ result.status }} · Sitemap 声明 {{ result.sitemaps|length }} 个</p>
+  {% for i in result.issues %}<div class="alert alert-error">{{ i }}</div>{% endfor %}
+  <div class="table-wrap"><table class="data"><thead><tr><th>User-agent</th><th>规则</th></tr></thead><tbody>
+    {% for g in result.groups %}<tr><td>{{ g.agents|join(', ') }}</td>
+      <td class="wrap">{% for r in g.rules %}{{ r.type }}: {{ r.value }}<br/>{% else %}（无限制）{% endfor %}</td></tr>{% endfor %}
+  </tbody></table></div>
+  <details class="ev-raw"><summary>原文</summary><div>{{ result.raw }}</div></details>
+  {% endif %}
+  <hr style="border:0;border-top:1px solid var(--line-2);margin:20px 0"/>
+  <h3 style="margin-top:0">生成 robots.txt</h3>
+  <form method="post" action="/tools/robots">
+    <input type="hidden" name="mode" value="generate"/>
+    <div class="form-item"><label>Sitemap 地址</label><div><input name="sitemap_url" value="{{ form.sitemap_url or '' }}" placeholder="https://example.com/sitemap.xml"/></div></div>
+    <div class="form-item"><label>禁止路径</label><div><textarea name="disallow_paths" rows="3" style="width:100%;height:auto;padding:8px 11px;border:1px solid #dcdfe6;border-radius:6px" placeholder="每行一个，如 /admin/">{{ form.disallow_paths or '' }}</textarea></div></div>
+    <div class="form-item check"><label>AI 爬虫</label><div class="ctl"><input type="checkbox" name="block_ai_bots" value="1" {% if form.block_ai_bots %}checked{% endif %}/><label>禁止 GPTBot / ClaudeBot / PerplexityBot 等 AI 爬虫</label></div></div>
+    <div class="form-foot" style="border:0;background:none;padding:0"><button class="btn btn-primary" type="submit">生成</button></div>
+  </form>
+  {% if result and result.generated %}
+  <pre class="code-block">{{ result.generated }}</pre>
+  {% endif %}
+
+  {% elif tool == 'sitemap' %}
+  <form method="post" action="/tools/sitemap">
+    <div class="form-item"><label>站点或 sitemap 地址</label><div><input name="url" value="{{ form.url or '' }}" placeholder="https://example.com/ 或 https://example.com/sitemap.xml"/></div></div>
+    <div class="form-foot" style="border:0;background:none;padding:0"><button class="btn btn-primary" type="submit">检查 sitemap</button></div>
+  </form>
+  {% if result %}
+  <p style="margin-top:14px">{{ result.sitemap_url }} · HTTP {{ result.status }} · {{ 'sitemap 索引' if result.is_index else 'URL 列表' }} · 共 <b>{{ result.url_count }}</b> 条</p>
+  {% for i in result.issues %}<div class="alert alert-error">{{ i }}</div>{% endfor %}
+  <ul class="plain">{% for u in result.sample %}<li class="mono">{{ u }}</li>{% endfor %}</ul>
+  {% endif %}
+
+  {% elif tool == 'density' %}
+  <form method="post" action="/tools/density">
+    <div class="form-item"><label>关键词</label><div><input name="keyword" value="{{ form.keyword or '' }}" placeholder="要统计密度的词"/></div></div>
+    <div class="form-item"><label>页面网址</label><div><input name="url" value="{{ form.url or '' }}" placeholder="可选：抓取该页正文统计"/></div></div>
+    <div class="form-item"><label>或粘贴正文</label><div><textarea name="text" rows="6" style="width:100%;height:auto;padding:8px 11px;border:1px solid #dcdfe6;border-radius:6px">{{ form.text or '' }}</textarea></div></div>
+    <div class="form-foot" style="border:0;background:none;padding:0"><button class="btn btn-primary" type="submit">统计密度</button></div>
+  </form>
+  {% if result %}
+  <ul class="plain" style="margin-top:14px">
+    <li>正文 {{ result.chars }} 字符（中文 {{ result.cn_chars }} 字，英文 {{ result.en_words }} 词）</li>
+    {% if result.keyword %}<li>关键词「{{ result.keyword }}」出现 {{ result.count }} 次，密度 <b>{{ result.density }}%</b>。{{ result.advice }}</li>{% endif %}
+    {% if result.top_cn %}<li>中文高频二字组：{% for w in result.top_cn[:10] %}{{ w.word }}({{ w.count }}) {% endfor %}</li>{% endif %}
+    {% if result.top_en %}<li>英文高频词：{% for w in result.top_en[:10] %}{{ w.word }}({{ w.count }}) {% endfor %}</li>{% endif %}
+  </ul>
+  {% endif %}
+
+  {% elif tool == 'og' %}
+  <form method="post" action="/tools/og">
+    <div class="form-item"><label>页面网址</label><div><input name="url" value="{{ form.url or '' }}" placeholder="https://example.com/page"/></div></div>
+    <div class="form-foot" style="border:0;background:none;padding:0"><button class="btn btn-primary" type="submit">抓取 OG 信息</button></div>
+  </form>
+  {% if result %}
+  <div class="og-card" style="margin-top:16px">
+    {% if result.og.image %}<img src="{{ result.og.image }}" alt="og:image 预览" onerror="this.style.display='none'"/>{% endif %}
+    <div class="og-body">
+      <div class="og-site">{{ result.og.site_name or result.final_url }}</div>
+      <div class="og-title">{{ result.og.title or result.title or '（无 og:title）' }}</div>
+      <div class="og-desc">{{ result.og.description or result.description or '（无 og:description）' }}</div>
+    </div>
+  </div>
+  <ul class="plain" style="margin-top:14px">
+    <li>title：{{ result.title or '—' }}</li>
+    <li>description：{{ result.description or '—' }}</li>
+    <li>canonical：{{ result.canonical or '—' }}</li>
+    <li>og:type：{{ result.og.type or '—' }} · twitter:card：{{ result.twitter_card or '—' }}</li>
+    {% for i in result.issues %}<li><span class="tag tag-amber">注意</span> {{ i }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% endif %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

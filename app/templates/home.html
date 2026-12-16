@@ -1,16 +1,90 @@
 {% extends "base.html" %}
-{% from "_macros.html" import status_tag %}
+{% from "_macros.html" import status_tag, jg_logo %}
 {% block content %}
-{% if not user %}
-<div class="card card-pad" style="max-width:680px;margin:48px auto;text-align:center">
-  <h1 style="margin-top:0;font-size:22px">极光效能部 SEO 优化站</h1>
-  <p class="muted">请先登录后查看概览并提交检测。检测报告只对本人可见。</p>
-  <div style="display:flex;gap:10px;justify-content:center;margin-top:18px">
-    <a class="btn btn-primary" href="/login">登录</a>
-    <a class="btn" href="/register">注册</a>
+<section class="hero">
+  <div class="hero-copy">
+    <div class="hero-badge">{{ jg_logo(20) }} JG-SEO · 极光效能部内部工具</div>
+    <h1>输入网址，<span class="hero-accent">看清站点 SEO 健康度</span></h1>
+    <p class="hero-sub">全量审计与快速检查双模式，问题清单按严重程度排序并给出修复建议；
+      排名跟踪、收录监控、AI 可引用性检查与定时巡检告警，帮你验证优化效果。</p>
+    <form class="hero-form" method="{% if user %}post{% else %}get{% endif %}" action="{% if user %}/audits{% else %}/check{% endif %}">
+      <input class="hero-input" name="url" type="text" inputmode="url"
+             placeholder="输入网址，如 https://example.com" {% if user %}required{% endif %}/>
+      <select class="hero-mode" name="mode" aria-label="检查模式">
+        <option value="quick" selected>快速检查</option>
+        <option value="full">全量审计</option>
+      </select>
+      <button class="btn btn-primary hero-btn" type="submit">{% if user %}开始审计{% else %}登录后审计{% endif %}</button>
+    </form>
+    <div class="hero-notes">
+      <span>快速检查约 1 分钟出结果</span><span>·</span>
+      <span>报告可生成免登录分享链接</span><span>·</span>
+      <span>检测只读，不改目标站</span>
+    </div>
   </div>
-</div>
-{% else %}
+  <div class="hero-panel" aria-label="报告示例">
+    <div class="sample-head"><span>审计报告</span><span class="tag tag-slate">示例数据</span></div>
+    <div class="sample-score">
+      <svg viewBox="0 0 120 120" class="score-ring" role="img" aria-label="示例健康分 82">
+        <circle cx="60" cy="60" r="50" fill="none" stroke="#eef0f3" stroke-width="12"/>
+        <circle cx="60" cy="60" r="50" fill="none" stroke="#0ea5a4" stroke-width="12"
+                stroke-linecap="round" stroke-dasharray="257.6 314.2" transform="rotate(-90 60 60)"/>
+        <text x="60" y="60" text-anchor="middle" font-size="30" font-weight="700" fill="#111827">82</text>
+        <text x="60" y="80" text-anchor="middle" font-size="11" fill="#9ca3af">健康分 / 100</text>
+      </svg>
+      <div class="sample-bars">
+        {% for name, val, color in [('技术 SEO', 88, '#2563eb'), ('内容质量', 76, '#0ea5a4'), ('页面 SEO', 91, '#22c55e'), ('AI 可引用性', 64, '#f59e0b'), ('性能', 58, '#ef4444')] %}
+        <div class="sample-bar"><span>{{ name }}</span>
+          <div class="bar-track"><div class="bar-fill" style="width:{{ val }}%;background:{{ color }}"></div></div>
+          <b>{{ val }}</b></div>
+        {% endfor %}
+      </div>
+    </div>
+    <ul class="sample-issues">
+      <li><span class="tag tag-red">高</span> www 与主域未做 301 统一</li>
+      <li><span class="tag tag-amber">中</span> 未提供 llms.txt，AI 引用信号弱</li>
+      <li><span class="tag tag-amber">中</span> 12 张图片缺少 alt</li>
+    </ul>
+    <div class="sample-foot">以上为示例数据，真实结果以审计报告为准</div>
+  </div>
+</section>
+
+<section id="features" class="feature-section">
+  <h2 class="section-h">核心功能</h2>
+  <p class="section-sub">从发现问题到验证修复，形成闭环</p>
+  <div class="feature-grid">
+    {% set features = [
+      ('全量审计', '深爬全站 + Lighthouse 性能 + 结构化数据，7 类加权健康分与行动计划 PDF。', '/check'),
+      ('快速检查', '只查首页、robots、sitemap 与 meta，约 1 分钟出结果，适合日常抽查。', '/check'),
+      ('排名跟踪', '站点下添加关键词，定时查 Google / 百度排名，趋势图与下跌告警。', '/sites'),
+      ('收录监控', '接 Search Console 官方数据或 site: 估算，收录骤降自动告警。', '/sites'),
+      ('AI 可引用性', 'llms.txt、AI 爬虫放行、结构化数据与可引用内容结构独立评分。', '/check'),
+      ('巡检告警', '定时巡检对比历史结果，分数下跌或新增高危问题推企业微信 / 飞书。', '/sites'),
+    ] %}
+    {% for name, desc, href in features %}
+    <a class="feature-card" href="{{ href }}">
+      <div class="feature-ico"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5M8 14l2.5-3 2 2L16 9"/></svg></div>
+      <h3>{{ name }}</h3><p>{{ desc }}</p>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="feature-section">
+  <h2 class="section-h">免费小工具</h2>
+  <p class="section-sub">免登录，打开即用</p>
+  <div class="tool-chips">
+    <a href="/tools/meta">标题 / Meta 检查</a>
+    <a href="/tools/dead-links">死链检查</a>
+    <a href="/tools/robots">robots.txt 检查 / 生成</a>
+    <a href="/tools/sitemap">sitemap 检查</a>
+    <a href="/tools/density">关键词密度</a>
+    <a href="/tools/og">OG 分享预览</a>
+  </div>
+</section>
+
+{% if user %}
+<section class="dashboard-section">
 <div class="page-head">
   <div>
     <div class="eyebrow">OVERVIEW</div>
@@ -131,6 +205,6 @@
     </table>
   </div>
 </div>
+</section>
 {% endif %}
 {% endblock %}
-

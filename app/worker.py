@@ -135,7 +135,7 @@ def process_task(task: dict, deadline_ts: float | None = None) -> None:
                 conn,
                 task_id,
                 health_score=int(scored["health_score"]),
-                scores={"categories": scored["categories"], "top_findings": scored.get("top_findings"), "conclusion": scored.get("conclusion")},
+                scores={"categories": scored["categories"], "top_findings": scored.get("top_findings"), "conclusion": scored.get("conclusion"), "ai_visibility": scored.get("ai_visibility")},
                 findings=scored.get("findings") or [],
                 meta={**(scored.get("meta") or {}), "scoring_version": SCORING_VERSION},
                 compare=compare,
@@ -283,6 +283,14 @@ def main() -> None:
                 enqueue_due_monitors()
             except Exception:
                 traceback.print_exc()
+            # 关键词排名 / 收录监控到期检查（独立线程，不阻塞任务领取）
+            def _tracking():
+                try:
+                    from .tracking import run_due_tracking
+                    run_due_tracking(settings)
+                except Exception:
+                    traceback.print_exc()
+            threading.Thread(target=_tracking, daemon=True).start()
             last_sched = now
 
         active = [t for t in active if t.is_alive()]

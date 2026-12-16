@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block tabs %}<a class="tab" href="/sites">站点</a><div class="tab active"><span class="dot"></span>外链分析</div>{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <div class="eyebrow">LINK ANALYSIS</div>
+    <h1>外链分析</h1>
+    <p>{{ site.name }} · {{ site.url }}</p>
+  </div>
+  <div class="actions">
+    <form method="post" action="/sites/{{ site.id }}/links/run" style="display:inline">
+      <button class="btn btn-primary" type="submit">运行分析</button></form>
+    <a class="btn" href="/sites/{{ site.id }}/tracking">排名与收录</a>
+    <a class="btn" href="/sites">返回站点</a>
+  </div>
+</div>
+
+{% if not report %}
+<div class="card card-pad"><div class="empty">还没有分析结果，点击「运行分析」抓取首页与 sitemap 样本页的出站链接。</div></div>
+{% else %}
+{% set d = report.data %}
+<div class="alert alert-info">出站链接分析为实测数据（{{ report.created_at|fmt_time }}，样本 {{ d.pages_sampled }} 页）；入站外链无数据库，Common Crawl 仅提供抓取样本，不代表入站外链数量。</div>
+<div class="stat-grid">
+  <div class="stat-card blue"><div><div class="label">出站链接</div><div class="value">{{ d.outbound_links }}</div><div class="hint">{{ d.outbound_domains|length }} 个域名</div></div></div>
+  <div class="stat-card amber"><div><div class="label">nofollow 比例</div><div class="value">{{ (d.nofollow_ratio * 100)|round(1) }}%</div><div class="hint">{{ d.nofollow_count }} 条 nofollow</div></div></div>
+  <div class="stat-card green"><div><div class="label">内链（样本页）</div><div class="value">{{ d.internal_links }}</div><div class="hint">样本页内统计</div></div></div>
+  <div class="stat-card violet"><div><div class="label">死链抽查</div><div class="value">{{ d.dead_count }} / {{ d.dead_check|length }}</div><div class="hint">出站链接抽查结果</div></div></div>
+</div>
+
+<div class="grid-2">
+  <div class="list-card">
+    <div class="list-toolbar"><div class="lt-title"><h2>出站域名统计</h2><small>按链接数排序</small></div></div>
+    <div class="table-wrap"><table class="data">
+      <thead><tr><th>域名</th><th>链接数</th><th>nofollow</th></tr></thead>
+      <tbody>
+      {% for row in d.outbound_domains %}
+        <tr><td>{{ row.host }}</td><td>{{ row.count }}</td><td>{{ row.nofollow }}</td></tr>
+      {% else %}<tr><td colspan="3"><div class="empty">样本页未发现出站链接</div></td></tr>{% endfor %}
+      </tbody></table></div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h2 class="section-title">入站外链（尽力样本）</h2></div>
+    <div class="card-pad">
+      <p class="muted" style="margin-top:0">{{ d.inbound.label }}</p>
+      {% if d.inbound.samples %}
+      <ul class="plain">
+        {% for s in d.inbound.samples[:10] %}<li class="mono">{{ s.url }} <span class="muted">({{ s.timestamp }})</span></li>{% endfor %}
+      </ul>
+      {% endif %}
+      <p class="muted" style="font-size:12px">说明：入站外链全量数据需要 Ahrefs/Semrush 级外链数据库，本站不提供；上表仅为公开索引抓取样本。</p>
+    </div>
+  </div>
+</div>
+
+<div class="list-card" style="margin-top:16px">
+  <div class="list-toolbar"><div class="lt-title"><h2>死链抽查结果</h2><small>仅显示异常项</small></div></div>
+  <div class="table-wrap"><table class="data">
+    <thead><tr><th>URL</th><th>状态</th><th>说明</th></tr></thead>
+    <tbody>
+    {% for c in d.dead_check if not c.ok %}
+      <tr><td class="wrap mono">{{ c.url }}</td><td><span class="tag tag-red">{{ c.status or '失败' }}</span></td><td class="wrap">{{ c.note }}</td></tr>
+    {% else %}<tr><td colspan="3"><div class="empty">抽查的出站链接均可访问</div></td></tr>{% endfor %}
+    </tbody></table></div>
+</div>
+{% endif %}
+{% endblock %}

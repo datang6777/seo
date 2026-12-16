@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% from "_macros.html" import jg_logo %}
+{% block content %}
+<div class="share-wrap">
+  <div class="share-head">
+    {{ jg_logo(40) }}
+    <div>
+      <h1>JG-SEO 审计报告</h1>
+      <div class="muted">{{ task.url }} · 完成于 {{ task.finished_at|fmt_time }} · 只读分享（过期 {{ share.expires_at|fmt_time }}）</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2 class="section-title">健康分</h2></div>
+    <div class="card-pad" style="display:flex;gap:28px;align-items:flex-start;flex-wrap:wrap">
+      <div class="score-big">{{ task.health_score }}<small> / 100</small></div>
+      <div style="flex:1;min-width:240px">
+        {% if task.scores and task.scores.conclusion %}<p style="margin:0 0 8px">{{ task.scores.conclusion }}</p>{% endif %}
+        {% if task.scores and task.scores.top_findings %}
+        <div class="muted" style="font-size:13px;margin-bottom:4px">主要发现</div>
+        <ul class="plain">{% for t in task.scores.top_findings %}<li>{{ t }}</li>{% endfor %}</ul>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2 class="section-title">分类得分</h2></div>
+    <div class="card-pad"><div class="cat-grid">
+      {% for c in task.scores.categories or [] %}
+      <div class="cat"><div class="n">{{ c.name|cn }}</div>
+        <div class="s">{% if c.score is none %}未检测{% else %}{{ c.score }}{% endif %}</div>
+        <div class="w">权重 {{ c.weight }}</div></div>
+      {% endfor %}
+    </div></div>
+  </div>
+
+  {% set ai = task.scores.ai_visibility if task.scores else None %}
+  {% if ai %}
+  <div class="card">
+    <div class="card-head"><h2 class="section-title">AI 可见性（可引用性检查）</h2>
+      <span class="sub">得分 {{ ai.score if ai.score is not none else '未检测' }} / 100</span></div>
+    <div class="card-pad">
+      <p class="muted" style="margin-top:0">{{ ai.note }}</p>
+      <div class="table-wrap"><table class="data">
+        <thead><tr><th>检查项</th><th>结果</th><th>证据</th><th>建议</th></tr></thead>
+        <tbody>
+        {% for c in ai.checks %}
+          <tr><td class="wrap">{{ c.name }}</td>
+          <td>{% if c.status=='pass' %}<span class="tag tag-green">通过</span>{% elif c.status=='warn' %}<span class="tag tag-amber">注意</span>{% elif c.status=='fail' %}<span class="tag tag-red">未通过</span>{% else %}<span class="tag tag-slate">未检测</span>{% endif %}</td>
+          <td class="wrap">{{ c.evidence }}</td><td class="wrap">{{ c.recommendation }}</td></tr>
+        {% endfor %}
+        </tbody></table></div>
+    </div>
+  </div>
+  {% endif %}
+
+  {% set issues = task.findings | rejectattr('severity', 'equalto', 'info') | list %}
+  <div class="list-card" style="margin-top:16px">
+    <div class="list-toolbar"><div class="lt-title"><h2>问题清单</h2><small>共 {{ issues|length }} 项</small></div></div>
+    <div class="table-wrap"><table class="data">
+      <thead><tr><th>级别</th><th>类别</th><th>问题与证据</th><th>建议</th></tr></thead>
+      <tbody>
+      {% for f in issues %}
+        {% set ev = f.evidence|evidence_cn %}
+        <tr>
+          <td>{% if f.severity in ['critical','error','high'] %}<span class="tag tag-red">{{ f.severity|cn }}</span>{% elif f.severity in ['warn','warning','medium'] %}<span class="tag tag-amber">{{ f.severity|cn }}</span>{% else %}<span class="tag tag-slate">{{ f.severity|cn }}</span>{% endif %}</td>
+          <td>{{ f.category|cn }}</td>
+          <td class="wrap issue-main"><div class="issue-title">{{ f.title|finding_title }}</div>
+            <div class="issue-ev"><span class="ev-label">证据</span>{{ ev.text }}</div></td>
+          <td class="wrap">{{ f.recommendation|recommendation_cn }}</td>
+        </tr>
+      {% else %}<tr><td colspan="4"><div class="empty">没有发现问题</div></td></tr>{% endfor %}
+      </tbody></table></div>
+  </div>
+  <p class="muted" style="text-align:center;margin-top:18px">由 JG-SEO（极光效能部）生成 · 本页为只读分享，不含账号信息</p>
+</div>
+{% endblock %}

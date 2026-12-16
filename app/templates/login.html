@@ -1,9 +1,9 @@
 {% extends "auth_base.html" %}
-{% block title %}登录 · 极光效能部 SEO 优化站{% endblock %}
+{% block title %}登录 · JG-SEO · 极光效能部{% endblock %}
 {% block body %}
 <main class="ops-login">
   <div class="ops-grid" aria-hidden="true"></div>
-  <header class="ops-brand"><span class="ops-symbol">✦</span><strong>SEO 优化站</strong><span class="ops-brand-divider"></span><span>SEO AUDIT</span></header>
+  <header class="ops-brand"><span class="ops-symbol">✦</span><strong>JG-SEO</strong><span class="ops-brand-divider"></span><span>SEO AUDIT</span></header>
   <div class="ops-login-layout">
     <section class="ops-intro">
       <div class="ops-eyebrow"><span></span> SEO · UNDER CONTROL</div>
@@ -25,7 +25,7 @@
     <section class="ops-login-card" aria-labelledby="login-title">
       <div class="ops-card-top"><span>IDENTITY / ACCESS</span><span class="ops-card-icon">↗</span></div>
       <h2 id="login-title">登录工作台</h2>
-      <p class="ops-card-caption">欢迎回来，请使用你的 SEO 优化站账号登录。</p>
+      <p class="ops-card-caption">欢迎回来，请使用你的 JG-SEO 账号登录。</p>
       {% if error %}<div class="ops-alert">{{ error }}</div>{% endif %}
       {% if logged_out %}<div class="ops-alert ops-ok">你已退出登录。检测报告只对登录后的本人账号可见。</div>{% endif %}
       {% if not error and next and next != '/' %}<div class="ops-alert ops-ok">该页面需要登录后查看，登录后会自动返回。</div>{% endif %}
@@ -45,6 +45,6 @@
       <div class="ops-card-note"><span>◇</span> 检测报告仅本人可见 · 请妥善保管登录凭据</div>
     </section>
   </div>
-  <footer class="ops-footer"><span>极光效能部 · SEO 优化站</span><span>有据可查，持续优化。</span></footer>
+  <footer class="ops-footer"><span>JG-SEO · 极光效能部</span><span>有据可查，持续优化。</span></footer>
 </main>
 {% endblock %}

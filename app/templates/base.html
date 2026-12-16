@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>{% block title %}{{ title or '极光效能部 SEO 优化站' }}{% endblock %}</title>
+<title>{% block title %}{{ title or 'JG-SEO' }} · JG-SEO{% endblock %}</title>
 <link rel="stylesheet" href="/static/style.css"/>
 {% block head %}{% endblock %}
 </head>
@@ -12,8 +12,8 @@
 <div class="layout">
   <aside class="sidebar">
     <a class="side-brand" href="/">
-      <span class="mark">SEO</span>
-      <span>SEO 优化站<small>极光效能部</small></span>
+      {% from "_macros.html" import jg_logo %}{{ jg_logo(32) }}
+      <span>JG-SEO<small>极光效能部</small></span>
     </a>
     <nav class="side-menu">
       <div class="side-group">SEO 检查</div>
@@ -27,6 +27,8 @@
         <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l3 2"/></svg>历史</a>
       <a class="side-item {% if nav=='versus' %}active{% endif %}" href="/versus">
         <svg viewBox="0 0 24 24"><path d="M8 3v18M16 3v18M3 8h5M3 16h5M16 8h5M16 16h5"/></svg>竞品对比</a>
+      <a class="side-item {% if nav=='tools' %}active{% endif %}" href="/tools">
+        <svg viewBox="0 0 24 24"><path d="M14.7 6.3a4.5 4.5 0 0 0-6 6L3 18l3 3 5.7-5.7a4.5 4.5 0 0 0 6-6L14 13l-3-3 3.7-3.7z"/></svg>小工具</a>
       <div class="side-group">账号</div>
       <a class="side-item {% if nav=='me' %}active{% endif %}" href="/me">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>个人中心</a>
@@ -37,7 +39,7 @@
     <header class="topbar">
       <div class="crumb-mini">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
-        {% block topcrumb %}<span>SEO 优化站</span> / <b>{{ title or '' }}</b>{% endblock %}
+        {% block topcrumb %}<span>JG-SEO</span> / <b>{{ title or '' }}</b>{% endblock %}
       </div>
       <div class="top-user">
         <span class="avatar">{{ user.username[:1] }}</span>
@@ -52,7 +54,12 @@
     <main class="content">
 {% else %}
 <header class="guest-top">
-  <a class="brand" href="/"><span class="mark">SEO</span>极光效能部 SEO 优化站</a>
+  <a class="brand" href="/">{% from "_macros.html" import jg_logo %}{{ jg_logo(32) }}<span>JG-SEO<small class="brand-sub">极光效能部</small></span></a>
+  <nav class="guest-nav">
+    <a href="/#features">功能</a>
+    <a href="/tools">小工具</a>
+    <a href="/check">开始检查</a>
+  </nav>
   <div style="display:flex;gap:8px">
     <a class="btn" href="/login">登录</a>
     <a class="btn btn-primary" href="/register">注册</a>

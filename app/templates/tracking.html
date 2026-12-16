@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block tabs %}<a class="tab" href="/sites">站点</a><div class="tab active"><span class="dot"></span>排名与收录跟踪</div>{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <div class="eyebrow">TRACKING</div>
+    <h1>排名与收录跟踪</h1>
+    <p>{{ site.name }} · {{ site.url }}</p>
+  </div>
+  <div class="actions">
+    <a class="btn" href="/sites/{{ site.id }}/links">外链分析</a>
+    <a class="btn" href="/sites/{{ site.id }}/monitor">巡检设置</a>
+    <a class="btn" href="/sites">返回站点</a>
+  </div>
+</div>
+
+{% if msg == 'checked' %}<div class="alert alert-info">排名已查询，结果见下表。</div>
+{% elif msg == 'index-checked' %}<div class="alert alert-info">收录量已查询，结果见下表。</div>
+{% elif msg == 'added' %}<div class="alert alert-info">关键词已添加。</div>
+{% elif msg == 'deleted' %}<div class="alert alert-info">关键词已删除。</div>{% endif %}
+
+<div class="card">
+  <div class="card-head"><h2 class="section-title">关键词排名</h2><span class="sub">数据源：{{ rank_ds.label }}</span></div>
+  {% if not rank_ds.configured %}
+  <div class="card-pad"><div class="alert alert-error" style="margin:0">未配置排名数据源：请在 config.env 配置 SERP_API_ENDPOINT（推荐），或开启 SERP_SCRAPE_ENABLED 用公开搜索页尽力抓取（不稳定）。未配置时查询只会记录「未配置」，不会编造排名。</div></div>
+  {% endif %}
+  <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th>关键词</th><th>引擎</th><th>最新排名</th><th>趋势</th><th>上次查询</th><th>来源 / 说明</th><th>操作</th></tr></thead>
+      <tbody>
+      {% for kw in keywords %}
+        <tr>
+          <td class="wrap">{{ kw.keyword }}{% if kw.target_url %}<div class="muted" style="font-size:12px">{{ kw.target_url }}</div>{% endif %}</td>
+          <td>{{ '百度' if kw.engine=='baidu' else 'Google' }}</td>
+          <td>{% if kw.last_position %}<b>第 {{ kw.last_position }} 名</b>{% elif kw.last_status=='ok' %}前 50 名外{% else %}—{% endif %}</td>
+          <td>{% if kw.trend %}<svg viewBox="0 0 560 120" width="140" height="30" preserveAspectRatio="none"><polyline points="{{ kw.trend }}" fill="none" stroke="#2563eb" stroke-width="6"/></svg>{% else %}<span class="muted">数据不足</span>{% endif %}</td>
+          <td>{{ kw.last_checked_at|fmt_time }}</td>
+          <td class="wrap">{{ kw.last_source or '' }}{% if kw.last_note %}<div class="muted" style="font-size:12px">{{ kw.last_note }}</div>{% endif %}</td>
+          <td class="ops" style="white-space:nowrap">
+            <form method="post" action="/sites/{{ site.id }}/keywords/{{ kw.id }}/check" style="display:inline"><button class="btn btn-sm" type="submit">立即查询</button></form>
+            <form method="post" action="/sites/{{ site.id }}/keywords/{{ kw.id }}/delete" style="display:inline" onsubmit="return confirm('删除该关键词及历史？')"><button class="btn btn-sm" type="submit">删除</button></form>
+          </td>
+        </tr>
+        {% if kw.history %}
+        <tr><td colspan="7" style="background:#fafbfc">
+          <span class="muted" style="font-size:12px">历史：</span>
+          {% for h in kw.history[:10] %}<span class="tag {% if h.status=='ok' %}tag-blue{% else %}tag-slate{% endif %}" title="{{ h.note }}">{{ h.checked_at|fmt_time }} · {% if h.position %}第{{ h.position }}名{% elif h.status=='ok' %}50名外{% elif h.status=='unconfigured' %}未配置{% else %}失败{% endif %}</span> {% endfor %}
+        </td></tr>
+        {% endif %}
+      {% else %}
+        <tr><td colspan="7"><div class="empty">还没有关键词，在下方添加。</div></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <form method="post" action="/sites/{{ site.id }}/keywords">
+    <div class="form-body">
+      <div class="form-item"><label><span class="req">*</span>关键词</label><div><input name="keyword" required placeholder="例如 考勤管理系统"/></div></div>
+      <div class="form-item"><label>搜索引擎</label><div><select name="engine"><option value="google">Google</option><option value="baidu">百度</option></select></div></div>
+      <div class="form-item"><label>目标页 URL</label><div><input name="target_url" placeholder="可选，留空按域名匹配"/><div class="hint">worker 会按周期自动查询；排名下跌达到配置阈值时通过 webhook 告警。</div></div></div>
+    </div>
+    <div class="form-foot"><button class="btn btn-primary" type="submit">添加关键词</button></div>
+  </form>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <div class="card-head"><h2 class="section-title">收录量监控</h2><span class="sub">数据源：{{ index_ds.label }}</span></div>
+  {% if not index_ds.configured %}
+  <div class="card-pad"><div class="alert alert-error" style="margin:0">未配置收录数据源：Google 可配置 GSC_ACCESS_TOKEN + GSC_SITE_URL 走官方数据；或开启 INDEX_SCRAPE_ENABLED 用 site: 查询估算（标注为估算值）。百度无公开收录量 API，token 仅作接入预留。</div></div>
+  {% endif %}
+  <div class="card-pad">
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+      <form method="post" action="/sites/{{ site.id }}/index-check" style="display:inline">
+        <input type="hidden" name="engine" value="google"/><button class="btn" type="submit">查 Google 收录</button></form>
+      <form method="post" action="/sites/{{ site.id }}/index-check" style="display:inline">
+        <input type="hidden" name="engine" value="baidu"/><button class="btn" type="submit">查百度收录</button></form>
+    </div>
+    {% for engine, label in [('google','Google'), ('baidu','百度')] %}
+      {% if index_trends[engine] %}
+      <div style="margin-bottom:8px"><span class="muted">{{ label }} 收录趋势</span><br/>
+      <svg viewBox="0 0 560 120" width="100%" height="80" preserveAspectRatio="none" style="max-width:560px"><polyline points="{{ index_trends[engine] }}" fill="none" stroke="#0ea5a4" stroke-width="2.5"/></svg></div>
+      {% endif %}
+    {% endfor %}
+  </div>
+  <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th>查询时间</th><th>引擎</th><th>收录量</th><th>来源</th><th>说明</th></tr></thead>
+      <tbody>
+      {% for h in index_history %}
+        <tr><td>{{ h.checked_at|fmt_time }}</td><td>{{ '百度' if h.engine=='baidu' else 'Google' }}</td>
+        <td>{% if h.indexed_count is not none %}<b>{{ h.indexed_count }}</b>{% else %}—{% endif %}</td>
+        <td class="wrap">{{ h.source or ('未配置' if h.status=='unconfigured' else '失败') }}</td>
+        <td class="wrap">{{ h.note }}</td></tr>
+      {% else %}
+        <tr><td colspan="5"><div class="empty">还没有收录查询记录。开启站点巡检后 worker 会按周期自动查询。</div></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

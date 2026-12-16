@@ -415,11 +415,30 @@ class AuditRunner:
             "sitemap": sitemap.get("data"),
             "sitemap_probe": probe,
             "raw_dir": str(self.raw_dir),
+            "ai_signals": self._collect_ai_signals(),
         }
         (self.work_dir / "audit-raw-result.json").write_text(
             json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         return result
+
+    def _collect_ai_signals(self) -> dict[str, Any]:
+        """全量模式：从已抓取的首页 HTML 与 robots.txt 提取 AI 可引用性信号。"""
+        from .ai_visibility import collect_html_signals
+
+        signals: dict[str, Any] = {}
+        for name in ("homepage.html", "homepage-rendered.html"):
+            f = self.raw_dir / name
+            if f.exists() and f.stat().st_size > 50:
+                try:
+                    signals["html"] = collect_html_signals(f.read_text(encoding="utf-8", errors="replace"))
+                    break
+                except Exception:
+                    pass
+        robots_file = self.raw_dir / "robots.txt"
+        if robots_file.exists():
+            signals["robots_text"] = robots_file.read_text(encoding="utf-8", errors="replace")
+        return signals
 
     def _probe_sitemap_urls(self, sitemap_data: Any, crawl_data: Any) -> dict[str, Any]:
         urls: list[str] = []
@@ -620,10 +639,12 @@ class AuditRunner:
                   "补充独有、可索引的正文内容")
 
         # robots.txt
+        robots_text_quick = None
         robots_info: dict[str, Any] = {"ok": False}
         try:
             rresp, _ = self._safe_fetch(urljoin(self.url, "/robots.txt"), timeout=15)
             robots_text = rresp.text or ""
+            robots_text_quick = robots_text if rresp.status_code == 200 else None
             (self.raw_dir / "robots.txt").write_text(robots_text, encoding="utf-8", errors="replace")
             robots_info = {"ok": rresp.status_code == 200, "status": rresp.status_code, "bytes": len(robots_text)}
             if rresp.status_code != 200:
@@ -701,6 +722,11 @@ class AuditRunner:
                 "Technical SEO", "Content Quality", "On-Page SEO",
                 "Schema / Structured Data", "AI Search Readiness", "Images",
             ],
+            "ai_signals": {
+                "llms_status": llms_status,
+                "robots_text": robots_text_quick,
+                "html": __import__("app.auditor.ai_visibility", fromlist=["collect_html_signals"]).collect_html_signals(html_text),
+            },
             "raw_dir": str(self.raw_dir),
         }
         (self.work_dir / "audit-raw-result.json").write_text(

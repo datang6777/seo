@@ -27,6 +27,8 @@
           <td class="ops">
             <form method="post" action="/sites/{{ s.id }}/audit" style="display:inline"><button class="btn btn-sm btn-primary" type="submit">检查</button></form>
             <a class="btn btn-sm" href="/sites/{{ s.id }}/monitor">巡检设置</a>
+            <a class="btn btn-sm" href="/sites/{{ s.id }}/tracking">排名/收录</a>
+            <a class="btn btn-sm" href="/sites/{{ s.id }}/links">外链</a>
           </td>
         </tr>
       {% else %}

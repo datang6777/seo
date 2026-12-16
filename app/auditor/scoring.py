@@ -477,6 +477,8 @@ def _checked_categories_from_raw(raw: dict[str, Any]) -> set[str]:
 
 
 def build_scored_result(raw: dict[str, Any]) -> dict[str, Any]:
+    from .ai_visibility import compute_ai_visibility
+
     findings = extract_findings(raw)
     scored = score_categories(findings, _checked_categories_from_raw(raw))
     top = sorted(
@@ -493,6 +495,7 @@ def build_scored_result(raw: dict[str, Any]) -> dict[str, Any]:
         "top_findings": [t["title"] for t in top],
         "conclusion": conclusion,
         "limitations": raw.get("limitations") or [],
+        "ai_visibility": compute_ai_visibility(raw),
         "checked_weight": scored.get("checked_weight"),
         "meta": {
             "url": raw.get("url"),

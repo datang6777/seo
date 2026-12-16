@@ -32,7 +32,7 @@ def build_markdown_report(task_id: str, scored: dict[str, Any], generated_at: st
     conclusion = scored.get("conclusion") or (tops[0] if tops else "见下列发现")
 
     lines: list[str] = [
-        "# SEO 审计报告",
+        "# JG-SEO 审计报告",
         "",
         f"- 任务编号：{task_id}",
         f"- 审计对象：**{url}**",
@@ -141,11 +141,28 @@ def build_markdown_report(task_id: str, scored: dict[str, Any], generated_at: st
                 lines.append(f"  - 建议：{f.get('recommendation')}")
         lines.append("")
 
+    ai = scored.get("ai_visibility") or {}
+    if ai:
+        lines.extend(["## 6. AI 可见性（可引用性检查）", ""])
+        lines.append(f"**AI 可引用性得分：{ai.get('score') if ai.get('score') is not None else '未检测'} / 100**")
+        lines.append("")
+        lines.append(f"> {ai.get('note') or ''}")
+        lines.append("")
+        lines.extend(["| 检查项 | 结果 | 证据 | 建议 |", "|---|---|---|---|"])
+        status_cn = {"pass": "通过", "warn": "注意", "fail": "未通过", "unknown": "未检测"}
+        for c in ai.get("checks") or []:
+            lines.append(
+                f"| {c.get('name')} | {status_cn.get(c.get('status'), c.get('status'))} "
+                f"| {str(c.get('evidence') or '').replace('|', '/')} "
+                f"| {str(c.get('recommendation') or '').replace('|', '/')} |"
+            )
+        lines.append("")
+
     lines.extend(
         [
-            "## 6. 说明",
+            "## 7. 说明",
             "",
-            "- 本报告由极光效能部 SEO 优化站模板生成，不调用外部大模型。",
+            "- 本报告由 JG-SEO（极光效能部）模板生成，不调用外部大模型。",
             "- 检查只读：不登录目标站，不提交表单，不提交 IndexNow，不修改对方配置。",
             "- 下载与展示均按任务编号隔离，不暴露服务器任意路径。",
             "",

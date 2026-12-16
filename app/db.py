@@ -137,6 +137,7 @@ def init_db(settings: Optional[Settings] = None) -> None:
         if "cached_from_task_id" not in _columns(conn, "tasks"):
             conn.execute("ALTER TABLE tasks ADD COLUMN cached_from_task_id TEXT")
         conn.executescript(EXTRA_SCHEMA)
+        init_feature_schema(conn)
         conn.commit()
 
 
@@ -662,3 +663,287 @@ def clear_login_failures(conn: sqlite3.Connection, username: str, ip: str) -> No
         "DELETE FROM login_failures WHERE username = ? OR (ip != '' AND ip = ?)",
         (username, ip or ""),
     )
+
+
+# ---- 关键词排名 / 收录监控 / 分享链接 / 外链报告 ----
+
+FEATURE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS keywords (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  keyword TEXT NOT NULL,
+  engine TEXT NOT NULL DEFAULT 'google',
+  target_url TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  interval_hours INTEGER NOT NULL DEFAULT 24,
+  next_run_at TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(site_id, keyword, engine)
+);
+CREATE TABLE IF NOT EXISTS rank_history (
+  id TEXT PRIMARY KEY,
+  keyword_id TEXT NOT NULL,
+  site_id TEXT NOT NULL,
+  keyword TEXT NOT NULL,
+  engine TEXT NOT NULL,
+  position INTEGER,
+  found_url TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'ok',
+  note TEXT NOT NULL DEFAULT '',
+  checked_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rank_kw_time ON rank_history(keyword_id, checked_at);
+CREATE TABLE IF NOT EXISTS index_history (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  engine TEXT NOT NULL,
+  indexed_count INTEGER,
+  source TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'ok',
+  note TEXT NOT NULL DEFAULT '',
+  checked_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_index_site_time ON index_history(site_id, engine, checked_at);
+CREATE TABLE IF NOT EXISTS share_links (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  created_by TEXT,
+  expires_at TEXT NOT NULL,
+  revoked_at TEXT,
+  view_count INTEGER NOT NULL DEFAULT 0,
+  last_viewed_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_share_task ON share_links(task_id, created_at);
+CREATE TABLE IF NOT EXISTS link_reports (
+  id TEXT PRIMARY KEY,
+  site_id TEXT,
+  url TEXT NOT NULL,
+  host TEXT NOT NULL DEFAULT '',
+  data_json TEXT NOT NULL DEFAULT '{}',
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_link_reports_site ON link_reports(site_id, created_at);
+"""
+
+
+def init_feature_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(FEATURE_SCHEMA)
+
+
+# ---- keywords ----
+
+def add_keyword(conn, *, site_id, keyword, engine="google", target_url="", interval_hours=24, created_by=None):
+    engine = engine if engine in ("google", "baidu") else "google"
+    ts = now_iso()
+    conn.execute(
+        """
+        INSERT INTO keywords(id, site_id, keyword, engine, target_url, enabled, interval_hours,
+          next_run_at, created_by, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+        ON CONFLICT(site_id, keyword, engine) DO UPDATE SET
+          target_url=excluded.target_url, enabled=1,
+          interval_hours=excluded.interval_hours, updated_at=excluded.updated_at
+        """,
+        (new_id("kw"), site_id, keyword.strip(), engine, (target_url or "").strip(),
+         max(1, int(interval_hours or 24)), ts, created_by, ts, ts),
+    )
+    return row_to_dict(conn.execute(
+        "SELECT * FROM keywords WHERE site_id=? AND keyword=? AND engine=?",
+        (site_id, keyword.strip(), engine)).fetchone())
+
+
+def list_keywords(conn, site_id):
+    rows = conn.execute(
+        """
+        SELECT k.*,
+          (SELECT position FROM rank_history r WHERE r.keyword_id=k.id AND r.status='ok'
+           ORDER BY r.checked_at DESC LIMIT 1) AS last_position,
+          (SELECT checked_at FROM rank_history r WHERE r.keyword_id=k.id
+           ORDER BY r.checked_at DESC LIMIT 1) AS last_checked_at,
+          (SELECT status FROM rank_history r WHERE r.keyword_id=k.id
+           ORDER BY r.checked_at DESC LIMIT 1) AS last_status,
+          (SELECT note FROM rank_history r WHERE r.keyword_id=k.id
+           ORDER BY r.checked_at DESC LIMIT 1) AS last_note,
+          (SELECT source FROM rank_history r WHERE r.keyword_id=k.id
+           ORDER BY r.checked_at DESC LIMIT 1) AS last_source
+        FROM keywords k WHERE k.site_id=? ORDER BY k.created_at
+        """, (site_id,)).fetchall()
+    return [row_to_dict(r) for r in rows]
+
+
+def get_keyword(conn, keyword_id):
+    return row_to_dict(conn.execute("SELECT * FROM keywords WHERE id=?", (keyword_id,)).fetchone())
+
+
+def delete_keyword(conn, keyword_id):
+    conn.execute("DELETE FROM rank_history WHERE keyword_id=?", (keyword_id,))
+    conn.execute("DELETE FROM keywords WHERE id=?", (keyword_id,))
+
+
+def due_keywords(conn):
+    rows = conn.execute(
+        "SELECT * FROM keywords WHERE enabled=1 AND (next_run_at IS NULL OR next_run_at<=?) ORDER BY next_run_at LIMIT 50",
+        (now_iso(),)).fetchall()
+    return [row_to_dict(r) for r in rows]
+
+
+def bump_keyword_next_run(conn, keyword_id, interval_hours):
+    from datetime import timedelta
+    nxt = (datetime.now().astimezone() + timedelta(hours=max(1, int(interval_hours or 24)))).isoformat(timespec="seconds")
+    conn.execute("UPDATE keywords SET next_run_at=?, updated_at=? WHERE id=?", (nxt, now_iso(), keyword_id))
+
+
+def record_rank(conn, *, keyword_row, position, found_url="", source="", status="ok", note=""):
+    rid = new_id("rank")
+    conn.execute(
+        """
+        INSERT INTO rank_history(id, keyword_id, site_id, keyword, engine, position, found_url,
+          source, status, note, checked_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (rid, keyword_row["id"], keyword_row["site_id"], keyword_row["keyword"],
+         keyword_row["engine"], position, found_url or "", source, status, (note or "")[:500], now_iso()))
+    return rid
+
+
+def list_rank_history(conn, keyword_id, limit=60):
+    rows = conn.execute(
+        "SELECT * FROM rank_history WHERE keyword_id=? ORDER BY checked_at DESC LIMIT ?",
+        (keyword_id, int(limit))).fetchall()
+    return [row_to_dict(r) for r in rows]
+
+
+def previous_rank(conn, keyword_id, exclude_id=None):
+    if exclude_id:
+        return row_to_dict(conn.execute(
+            "SELECT * FROM rank_history WHERE keyword_id=? AND status='ok' AND position IS NOT NULL AND id!=? ORDER BY checked_at DESC LIMIT 1",
+            (keyword_id, exclude_id)).fetchone())
+    return row_to_dict(conn.execute(
+        "SELECT * FROM rank_history WHERE keyword_id=? AND status='ok' AND position IS NOT NULL ORDER BY checked_at DESC LIMIT 1",
+        (keyword_id,)).fetchone())
+
+
+# ---- index history ----
+
+def record_index_count(conn, *, site_id, engine, indexed_count, source="", status="ok", note=""):
+    rid = new_id("idx")
+    conn.execute(
+        "INSERT INTO index_history(id, site_id, engine, indexed_count, source, status, note, checked_at) VALUES (?,?,?,?,?,?,?,?)",
+        (rid, site_id, engine, indexed_count, source, status, (note or "")[:500], now_iso()))
+    return rid
+
+
+def list_index_history(conn, site_id, limit=60):
+    rows = conn.execute(
+        "SELECT * FROM index_history WHERE site_id=? ORDER BY checked_at DESC LIMIT ?",
+        (site_id, int(limit))).fetchall()
+    return [row_to_dict(r) for r in rows]
+
+
+def previous_index_count(conn, site_id, engine, exclude_id=None):
+    sql = ("SELECT * FROM index_history WHERE site_id=? AND engine=? AND status='ok' "
+           "AND indexed_count IS NOT NULL")
+    args: list = [site_id, engine]
+    if exclude_id:
+        sql += " AND id!=?"
+        args.append(exclude_id)
+    sql += " ORDER BY checked_at DESC LIMIT 1"
+    return row_to_dict(conn.execute(sql, args).fetchone())
+
+
+# ---- share links（只存 token 哈希） ----
+
+def hash_share_token(token: str) -> str:
+    import hashlib
+    return hashlib.sha256((token or "").encode("utf-8")).hexdigest()
+
+
+def create_share_link(conn, *, task_id, created_by=None, days=7):
+    """返回 (明文 token, 记录)。明文只在此刻返回一次，库里只存哈希。"""
+    import secrets
+    from datetime import timedelta
+    token = secrets.token_urlsafe(32)
+    days = max(1, min(365, int(days or 7)))
+    expires = (datetime.now().astimezone() + timedelta(days=days)).isoformat(timespec="seconds")
+    sid = new_id("share")
+    conn.execute(
+        "INSERT INTO share_links(id, task_id, token_hash, created_by, expires_at, created_at) VALUES (?,?,?,?,?,?)",
+        (sid, task_id, hash_share_token(token), created_by, expires, now_iso()))
+    row = row_to_dict(conn.execute("SELECT * FROM share_links WHERE id=?", (sid,)).fetchone())
+    return token, row
+
+
+def get_share_by_token(conn, token):
+    if not token:
+        return None
+    return row_to_dict(conn.execute(
+        "SELECT * FROM share_links WHERE token_hash=?", (hash_share_token(token),)).fetchone())
+
+
+def share_link_state(share) -> str:
+    """active / revoked / expired / missing"""
+    if not share:
+        return "missing"
+    if share.get("revoked_at"):
+        return "revoked"
+    try:
+        if datetime.fromisoformat(share["expires_at"]) < datetime.now().astimezone():
+            return "expired"
+    except (ValueError, KeyError, TypeError):
+        return "expired"
+    return "active"
+
+
+def list_share_links(conn, task_id):
+    rows = conn.execute(
+        "SELECT * FROM share_links WHERE task_id=? ORDER BY created_at DESC", (task_id,)).fetchall()
+    out = []
+    for r in rows:
+        d = row_to_dict(r)
+        d["state"] = share_link_state(d)
+        out.append(d)
+    return out
+
+
+def revoke_share_link(conn, share_id, task_id):
+    cur = conn.execute(
+        "UPDATE share_links SET revoked_at=? WHERE id=? AND task_id=? AND revoked_at IS NULL",
+        (now_iso(), share_id, task_id))
+    return cur.rowcount == 1
+
+
+def touch_share_view(conn, share_id):
+    conn.execute(
+        "UPDATE share_links SET view_count=view_count+1, last_viewed_at=? WHERE id=?",
+        (now_iso(), share_id))
+
+
+# ---- link reports ----
+
+def save_link_report(conn, *, site_id, url, host, data, created_by=None):
+    rid = new_id("links")
+    conn.execute(
+        "INSERT INTO link_reports(id, site_id, url, host, data_json, created_by, created_at) VALUES (?,?,?,?,?,?,?)",
+        (rid, site_id, url, host, dumps_json(data), created_by, now_iso()))
+    return rid
+
+
+def latest_link_report(conn, site_id=None, url=None):
+    if site_id:
+        row = conn.execute(
+            "SELECT * FROM link_reports WHERE site_id=? ORDER BY created_at DESC LIMIT 1", (site_id,)).fetchone()
+    elif url:
+        row = conn.execute(
+            "SELECT * FROM link_reports WHERE url=? ORDER BY created_at DESC LIMIT 1", (url,)).fetchone()
+    else:
+        return None
+    d = row_to_dict(row)
+    if d:
+        d["data"] = loads_json(d.get("data_json"), {})
+    return d

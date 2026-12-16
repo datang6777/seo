@@ -26,8 +26,8 @@
         <label for="mode">检查模式</label>
         <div>
           <select id="mode" name="mode">
-            <option value="quick">快速检查（首页+robots+sitemap+meta，约1分钟）</option>
-            <option value="full" selected>全量审计（深爬+Lighthouse，约10–15分钟）</option>
+            <option value="quick" {% if form_mode=='quick' %}selected{% endif %}>快速检查（首页+robots+sitemap+meta，约1分钟）</option>
+            <option value="full" {% if form_mode!='quick' %}selected{% endif %}>全量审计（深爬+Lighthouse，约10–15分钟）</option>
           </select>
           <div class="hint">同一网址同模式 6 小时内已有完成结果时会直接复用；勾选下方可强制重新检查。</div>
           <label style="display:block;margin-top:6px"><input type="checkbox" name="force_refresh" value="1"/> 强制重新检查（不复用缓存结果）</label>

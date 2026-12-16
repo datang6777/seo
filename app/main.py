@@ -42,7 +42,7 @@ from .db import begin_immediate, new_id, now_iso
 settings = get_settings()
 init_db(settings)
 
-app = FastAPI(title="极光效能部SEO优化站", docs_url=None, redoc_url=None)
+app = FastAPI(title="JG-SEO", docs_url=None, redoc_url=None)
 def _ctx_user(request: Request) -> dict[str, Any]:
     return {"user": current_user(request)}
 
@@ -397,7 +397,7 @@ def home(request: Request):
 
 
 @app.get("/check", response_class=HTMLResponse)
-def check_page(request: Request):
+def check_page(request: Request, url: str = "", mode: str = ""):
     user = current_user(request)
     with db_session() as conn:
         sites = _sites_for_view(conn, user) if user else []
@@ -407,7 +407,8 @@ def check_page(request: Request):
     return templates.TemplateResponse(
         request,
         "check.html",
-        {"title": "开始检查", "nav": "check", "sites": sites},
+        {"title": "开始检查", "nav": "check", "sites": sites,
+         "form_url": url, "form_mode": mode if mode in ("quick", "full") else ""},
     )
 
 
@@ -671,12 +672,7 @@ def task_api(request: Request, task_id: str):
 
 @app.get("/tasks/{task_id}/result", response_class=HTMLResponse)
 def result_page(request: Request, task_id: str):
-    with db_session() as conn:
-        _, task = load_visible_task(conn, request, task_id)
-        task = attach_finding_marks(conn, enrich_task(conn, task))
-    if task["status"] != "completed":
-        return RedirectResponse(f"/tasks/{task_id}", status_code=303)
-    return templates.TemplateResponse(request, "result.html", {"title": "审计结果", "nav": "history", "task": task})
+    return _result_response(request, task_id)
 
 
 @app.get("/tasks/{task_id}/compare", response_class=HTMLResponse)
@@ -1008,3 +1004,427 @@ async def http_exc_handler(request: Request, exc: HTTPException):
             status_code=exc.status_code,
         )
     return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+
+
+# ---------------- 排名跟踪 / 收录监控 / 外链 / 分享 / 小工具 ----------------
+
+def _can_manage_site(user: dict[str, Any], site: dict[str, Any]) -> bool:
+    if user.get("is_internal"):
+        return True
+    return bool(site.get("owner_user_id")) and site["owner_user_id"] == user["id"]
+
+
+def _load_managed_site(conn, request: Request, site_id: str):
+    user = require_user(request)
+    site = get_site(conn, site_id)
+    if not site:
+        raise HTTPException(404, "站点不存在")
+    if not _can_manage_site(user, site):
+        raise HTTPException(403, "只有站点登记人或内部账号可以管理该站点的跟踪设置")
+    return user, site
+
+
+def trend_points(values: list, width: int = 560, height: int = 120, invert: bool = False) -> str:
+    """本地绘制趋势折线 points（不引外部图表库）。invert=True 用于排名（越小越好）。"""
+    vals = [v for v in values if v is not None]
+    if len(vals) < 2:
+        return ""
+    lo, hi = min(vals), max(vals)
+    if hi == lo:
+        hi = lo + 1
+    pts = []
+    n = len(values)
+    for i, v in enumerate(values):
+        if v is None:
+            continue
+        x = 8 + (width - 16) * i / max(n - 1, 1)
+        ratio = (v - lo) / (hi - lo)
+        if invert:
+            ratio = 1 - ratio
+        y = 8 + (height - 16) * (1 - ratio)
+        pts.append(f"{x:.1f},{y:.1f}")
+    return " ".join(pts)
+
+
+@app.get("/sites/{site_id}/tracking", response_class=HTMLResponse)
+def tracking_page(request: Request, site_id: str, msg: str = ""):
+    from . import db as _db
+    from .tracking import index_datasource_status, rank_datasource_status
+
+    with db_session() as conn:
+        user, site = _load_managed_site(conn, request, site_id)
+        keywords = _db.list_keywords(conn, site_id)
+        for kw in keywords:
+            hist = _db.list_rank_history(conn, kw["id"], limit=30)
+            kw["history"] = hist
+            kw["trend"] = trend_points(
+                [h["position"] for h in reversed(hist) if h["status"] == "ok"], invert=True)
+        index_hist = _db.list_index_history(conn, site_id, limit=60)
+        index_trends = {}
+        for engine in ("google", "baidu"):
+            vals = [h["indexed_count"] for h in reversed(index_hist)
+                    if h["engine"] == engine and h["status"] == "ok"]
+            index_trends[engine] = trend_points(vals)
+    return templates.TemplateResponse(
+        request, "tracking.html",
+        {"title": "排名与收录跟踪", "nav": "sites", "site": site, "keywords": keywords,
+         "index_history": index_hist, "index_trends": index_trends,
+         "rank_ds": rank_datasource_status(settings),
+         "index_ds": index_datasource_status(settings), "msg": msg},
+    )
+
+
+@app.post("/sites/{site_id}/keywords")
+def keyword_add(request: Request, site_id: str, keyword: str = Form(...),
+                engine: str = Form("google"), target_url: str = Form("")):
+    from . import db as _db
+
+    with db_session() as conn:
+        user, site = _load_managed_site(conn, request, site_id)
+        if not keyword.strip():
+            raise HTTPException(400, "关键词不能为空")
+        _db.add_keyword(conn, site_id=site_id, keyword=keyword, engine=engine,
+                        target_url=target_url, interval_hours=settings.rank_check_interval_hours,
+                        created_by=user["id"])
+    return RedirectResponse(f"/sites/{site_id}/tracking?msg=added", status_code=303)
+
+
+@app.post("/sites/{site_id}/keywords/{keyword_id}/delete")
+def keyword_delete(request: Request, site_id: str, keyword_id: str):
+    from . import db as _db
+
+    with db_session() as conn:
+        _load_managed_site(conn, request, site_id)
+        kw = _db.get_keyword(conn, keyword_id)
+        if not kw or kw["site_id"] != site_id:
+            raise HTTPException(404, "关键词不存在")
+        _db.delete_keyword(conn, keyword_id)
+    return RedirectResponse(f"/sites/{site_id}/tracking?msg=deleted", status_code=303)
+
+
+@app.post("/sites/{site_id}/keywords/{keyword_id}/check")
+def keyword_check(request: Request, site_id: str, keyword_id: str):
+    from . import db as _db
+    from .tracking import run_keyword_check
+
+    with db_session() as conn:
+        _load_managed_site(conn, request, site_id)
+        kw = _db.get_keyword(conn, keyword_id)
+        if not kw or kw["site_id"] != site_id:
+            raise HTTPException(404, "关键词不存在")
+    run_keyword_check(settings, kw)
+    return RedirectResponse(f"/sites/{site_id}/tracking?msg=checked", status_code=303)
+
+
+@app.post("/sites/{site_id}/index-check")
+def index_check(request: Request, site_id: str, engine: str = Form("google")):
+    from .tracking import run_index_check
+
+    engine = engine if engine in ("google", "baidu") else "google"
+    with db_session() as conn:
+        _, site = _load_managed_site(conn, request, site_id)
+    run_index_check(settings, site, engine)
+    return RedirectResponse(f"/sites/{site_id}/tracking?msg=index-checked", status_code=303)
+
+
+@app.get("/sites/{site_id}/links", response_class=HTMLResponse)
+def links_page(request: Request, site_id: str):
+    from . import db as _db
+
+    with db_session() as conn:
+        user, site = _load_managed_site(conn, request, site_id)
+        report = _db.latest_link_report(conn, site_id=site_id)
+    return templates.TemplateResponse(
+        request, "links.html",
+        {"title": "外链分析", "nav": "sites", "site": site, "report": report},
+    )
+
+
+@app.post("/sites/{site_id}/links/run")
+def links_run(request: Request, site_id: str):
+    from . import db as _db
+    from .links import analyze_links
+    from .tracking import host_of
+
+    with db_session() as conn:
+        user, site = _load_managed_site(conn, request, site_id)
+    safety = validate_public_http_url(site["url"], settings)
+    if not safety.ok:
+        raise HTTPException(400, f"站点地址校验未通过：{safety.reason}")
+    try:
+        data = analyze_links(settings, safety.normalized_url)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"外链分析失败：{exc}")
+    with db_session() as conn:
+        _db.save_link_report(conn, site_id=site_id, url=site["url"],
+                             host=host_of(site["url"]), data=data, created_by=user["id"])
+    return RedirectResponse(f"/sites/{site_id}/links", status_code=303)
+
+
+# ---- 报告分享链接 ----
+
+def _result_response(request: Request, task_id: str, extra: Optional[dict] = None):
+    from . import db as _db
+
+    with db_session() as conn:
+        _, task = load_visible_task(conn, request, task_id)
+        task = attach_finding_marks(conn, enrich_task(conn, task))
+        shares = _db.list_share_links(conn, task_id)
+    if task["status"] != "completed":
+        return RedirectResponse(f"/tasks/{task_id}", status_code=303)
+    ctx = {"title": "审计结果", "nav": "history", "task": task, "shares": shares,
+           "share_default_days": settings.share_default_days}
+    if extra:
+        ctx.update(extra)
+    return templates.TemplateResponse(request, "result.html", ctx)
+
+
+@app.post("/tasks/{task_id}/share")
+def share_create(request: Request, task_id: str, days: int = Form(7)):
+    from . import db as _db
+
+    with db_session() as conn:
+        user, task = load_visible_task(conn, request, task_id)
+        if task["status"] != "completed":
+            raise HTTPException(400, "只有已完成的审计可以分享")
+        token, share = _db.create_share_link(
+            conn, task_id=task_id, created_by=user["id"], days=days or settings.share_default_days)
+    share_url = str(request.base_url).rstrip("/") + f"/share/{token}"
+    return _result_response(request, task_id, {"new_share_url": share_url, "new_share": share})
+
+
+@app.post("/tasks/{task_id}/share/{share_id}/revoke")
+def share_revoke(request: Request, task_id: str, share_id: str):
+    from . import db as _db
+
+    with db_session() as conn:
+        load_visible_task(conn, request, task_id)
+        _db.revoke_share_link(conn, share_id, task_id)
+    return RedirectResponse(f"/tasks/{task_id}/result", status_code=303)
+
+
+@app.get("/share/{token}", response_class=HTMLResponse)
+def share_view(request: Request, token: str):
+    """免登录只读分享页：只展示报告核心内容，不暴露账号信息。"""
+    from . import db as _db
+
+    with db_session() as conn:
+        share = _db.get_share_by_token(conn, token)
+        state = _db.share_link_state(share)
+        if state != "active":
+            detail = {"revoked": "该分享链接已被撤销", "expired": "该分享链接已过期"}.get(
+                state, "分享链接不存在")
+            return templates.TemplateResponse(
+                request, "error.html",
+                {"title": "分享链接不可用", "detail": detail, "status_code": 410},
+                status_code=410)
+        task = get_task(conn, share["task_id"])
+        if not task or task["status"] != "completed":
+            return templates.TemplateResponse(
+                request, "error.html",
+                {"title": "分享链接不可用", "detail": "报告不存在或尚未完成", "status_code": 404},
+                status_code=404)
+        _db.touch_share_view(conn, share["id"])
+        task = enrich_task(conn, task)
+    return templates.TemplateResponse(
+        request, "share.html",
+        {"title": "JG-SEO 审计报告（分享）", "task": task, "share": share},
+    )
+
+
+# ---- 小工具矩阵（免登录，抓取类带 SSRF 校验与限量） ----
+
+_tool_hits: dict[str, list[float]] = {}
+
+
+def _tool_rate_limit(request: Request, limit: int = 30, window_sec: int = 60) -> None:
+    import time as _time
+
+    ip = request.client.host if request.client else "?"
+    now = _time.time()
+    hits = [t for t in _tool_hits.get(ip, []) if now - t < window_sec]
+    if len(hits) >= limit:
+        raise HTTPException(429, "操作太频繁，请稍后再试")
+    hits.append(now)
+    _tool_hits[ip] = hits
+
+
+TOOLS = [
+    ("meta", "标题 / Meta 检查", "长度检查 + 搜索结果（SERP）预览"),
+    ("dead-links", "死链检查", "单页提取链接或粘贴 URL 列表批量探活"),
+    ("robots", "robots.txt 检查 / 生成", "解析分组与 Sitemap，或生成一份新的"),
+    ("sitemap", "sitemap 检查", "URL 数量、索引类型与常见问题"),
+    ("density", "关键词密度", "正文密度与高频词统计"),
+    ("og", "OG 分享预览", "抓取页面 Open Graph 信息并预览分享卡片"),
+]
+
+
+@app.get("/tools", response_class=HTMLResponse)
+def tools_index(request: Request):
+    return templates.TemplateResponse(
+        request, "tools.html", {"title": "小工具", "nav": "tools", "tools": TOOLS, "tool": None})
+
+
+@app.get("/tools/{tool}", response_class=HTMLResponse)
+def tool_page(request: Request, tool: str):
+    if tool not in {t[0] for t in TOOLS}:
+        raise HTTPException(404, "工具不存在")
+    name = next(t[1] for t in TOOLS if t[0] == tool)
+    return templates.TemplateResponse(
+        request, "tools.html",
+        {"title": name, "nav": "tools", "tools": TOOLS, "tool": tool, "result": None, "form": {}})
+
+
+def _tool_render(request: Request, tool: str, result: Any, form: dict, error: str = ""):
+    name = next(t[1] for t in TOOLS if t[0] == tool)
+    return templates.TemplateResponse(
+        request, "tools.html",
+        {"title": name, "nav": "tools", "tools": TOOLS, "tool": tool,
+         "result": result, "form": form, "error": error},
+        status_code=400 if error else 200)
+
+
+@app.post("/tools/meta")
+def tool_meta(request: Request, title: str = Form(""), description: str = Form(""),
+              url: str = Form("")):
+    from .tools import check_meta
+
+    result = check_meta(title, description, url)
+    return _tool_render(request, "meta", result,
+                        {"title": title, "description": description, "url": url})
+
+
+@app.post("/tools/dead-links")
+def tool_dead_links(request: Request, page_url: str = Form(""), url_list: str = Form("")):
+    from .links import _dead_check, extract_links
+    from .tracking import safe_get
+
+    _tool_rate_limit(request)
+    form = {"page_url": page_url, "url_list": url_list}
+    urls: list[str] = []
+    if url_list.strip():
+        urls = [u.strip() for u in url_list.replace(",", "\n").splitlines() if u.strip()]
+    elif page_url.strip():
+        safety = validate_public_http_url(page_url.strip(), settings)
+        if not safety.ok:
+            return _tool_render(request, "dead-links", None, form, f"网址校验未通过：{safety.reason}")
+        try:
+            resp, final_url = safe_get(safety.normalized_url, settings, timeout=25)
+        except Exception as exc:  # noqa: BLE001
+            return _tool_render(request, "dead-links", None, form, f"抓取页面失败：{exc}")
+        urls = [l["url"] for l in extract_links(resp.text or "", final_url)]
+    else:
+        return _tool_render(request, "dead-links", None, form, "请填写页面网址或粘贴 URL 列表")
+    # 去重并限量
+    seen, uniq = set(), []
+    for u in urls:
+        if u not in seen:
+            seen.add(u)
+            uniq.append(u)
+    limit = max(1, int(settings.tool_link_limit or 50))
+    checked = _dead_check(settings, uniq, limit)
+    result = {"total_found": len(uniq), "checked": checked,
+              "dead": [c for c in checked if not c["ok"]], "limit": limit}
+    return _tool_render(request, "dead-links", result, form)
+
+
+@app.post("/tools/robots")
+def tool_robots(request: Request, mode: str = Form("check"), url: str = Form(""),
+                sitemap_url: str = Form(""), disallow_paths: str = Form(""),
+                block_ai_bots: Optional[str] = Form(None)):
+    from urllib.parse import urljoin as _urljoin
+
+    from .tools import generate_robots, parse_robots
+    from .tracking import safe_get
+
+    form = {"mode": mode, "url": url, "sitemap_url": sitemap_url,
+            "disallow_paths": disallow_paths, "block_ai_bots": bool(block_ai_bots)}
+    if mode == "generate":
+        generated = generate_robots(sitemap_url=sitemap_url, disallow_paths=disallow_paths,
+                                    block_ai_bots=bool(block_ai_bots))
+        return _tool_render(request, "robots", {"generated": generated}, form)
+    _tool_rate_limit(request)
+    safety = validate_public_http_url(url.strip(), settings)
+    if not safety.ok:
+        return _tool_render(request, "robots", None, form, f"网址校验未通过：{safety.reason}")
+    robots_url = _urljoin(safety.normalized_url, "/robots.txt")
+    try:
+        resp, _ = safe_get(robots_url, settings, timeout=20)
+    except Exception as exc:  # noqa: BLE001
+        return _tool_render(request, "robots", None, form, f"抓取 robots.txt 失败：{exc}")
+    result = parse_robots(resp.text or "")
+    result.update({"status": resp.status_code, "robots_url": robots_url,
+                   "raw": (resp.text or "")[:4000]})
+    if resp.status_code != 200:
+        result["issues"] = [f"robots.txt 返回 HTTP {resp.status_code}"] + result["issues"]
+    return _tool_render(request, "robots", result, form)
+
+
+@app.post("/tools/sitemap")
+def tool_sitemap(request: Request, url: str = Form("")):
+    from urllib.parse import urljoin as _urljoin
+
+    from .tools import parse_sitemap
+    from .tracking import safe_get
+
+    _tool_rate_limit(request)
+    form = {"url": url}
+    safety = validate_public_http_url(url.strip(), settings)
+    if not safety.ok:
+        return _tool_render(request, "sitemap", None, form, f"网址校验未通过：{safety.reason}")
+    target = safety.normalized_url
+    if not target.endswith(".xml"):
+        target = _urljoin(target, "/sitemap.xml")
+    try:
+        resp, final_url = safe_get(target, settings, timeout=25)
+    except Exception as exc:  # noqa: BLE001
+        return _tool_render(request, "sitemap", None, form, f"抓取 sitemap 失败：{exc}")
+    result = parse_sitemap(resp.text or "")
+    result.update({"status": resp.status_code, "sitemap_url": final_url})
+    if resp.status_code != 200:
+        result["issues"] = [f"sitemap 返回 HTTP {resp.status_code}"] + result["issues"]
+    return _tool_render(request, "sitemap", result, form)
+
+
+@app.post("/tools/density")
+def tool_density(request: Request, text: str = Form(""), keyword: str = Form(""),
+                 url: str = Form("")):
+    from .tools import keyword_density
+    from .tracking import safe_get
+
+    form = {"text": text, "keyword": keyword, "url": url}
+    body_text = text
+    if url.strip():
+        _tool_rate_limit(request)
+        safety = validate_public_http_url(url.strip(), settings)
+        if not safety.ok:
+            return _tool_render(request, "density", None, form, f"网址校验未通过：{safety.reason}")
+        try:
+            resp, _ = safe_get(safety.normalized_url, settings, timeout=25)
+        except Exception as exc:  # noqa: BLE001
+            return _tool_render(request, "density", None, form, f"抓取页面失败：{exc}")
+        from bs4 import BeautifulSoup
+        body_text = BeautifulSoup(resp.text or "", "lxml").get_text(" ", strip=True)
+    if not body_text.strip():
+        return _tool_render(request, "density", None, form, "请粘贴正文或填写页面网址")
+    result = keyword_density(body_text[:200000], keyword)
+    return _tool_render(request, "density", result, form)
+
+
+@app.post("/tools/og")
+def tool_og(request: Request, url: str = Form("")):
+    from .tools import extract_page_meta
+    from .tracking import safe_get
+
+    _tool_rate_limit(request)
+    form = {"url": url}
+    safety = validate_public_http_url(url.strip(), settings)
+    if not safety.ok:
+        return _tool_render(request, "og", None, form, f"网址校验未通过：{safety.reason}")
+    try:
+        resp, final_url = safe_get(safety.normalized_url, settings, timeout=25)
+    except Exception as exc:  # noqa: BLE001
+        return _tool_render(request, "og", None, form, f"抓取页面失败：{exc}")
+    result = extract_page_meta(resp.text or "", final_url)
+    result.update({"status": resp.status_code, "final_url": final_url})
+    return _tool_render(request, "og", result, form)
