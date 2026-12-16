@@ -242,8 +242,8 @@ def extract_findings(raw: dict[str, Any]) -> list[dict[str, Any]]:
                     _finding(
                         "Performance (CWV)",
                         "high" if float(perf) < 0.5 else "medium",
-                        f"Lighthouse 移动端性能分偏低（{float(perf)*100:.0f}）",
-                        f"LCP={lh.get('lcp')}, CLS={lh.get('cls')}, TBT={lh.get('tbt')}",
+                        "Lighthouse 移动端性能分偏低",
+                        f"性能分={float(perf)*100:.0f}；LCP={lh.get('lcp')}, CLS={lh.get('cls')}, TBT={lh.get('tbt')}",
                         "优化首屏资源、减少布局偏移，改善 LCP/CLS",
                     )
                 )
@@ -256,8 +256,8 @@ def extract_findings(raw: dict[str, Any]) -> list[dict[str, Any]]:
                     _finding(
                         "Performance (CWV)",
                         "high" if lcp_ms >= 8000 else "medium",
-                        f"LCP 过慢（{lh.get('lcp')}）",
-                        f"numeric LCP={lcp_ms}",
+                        "LCP 过慢",
+                        f"LCP={lh.get('lcp')}；numeric LCP={lcp_ms}",
                         "压缩首屏图、使用 fetchpriority、减少阻塞脚本",
                     )
                 )
