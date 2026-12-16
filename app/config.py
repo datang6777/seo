@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     report_llm_model: str = ""
     queue_limit: int = 20
     task_timeout_sec: int = 1800
-    heartbeat_timeout_sec: int = 300
+    heartbeat_timeout_sec: int = 1200
     max_pages: int = 100
     max_sitemap_probe: int = 220
     scheduler_tick_sec: int = 30

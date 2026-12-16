@@ -11,7 +11,7 @@ from urllib.parse import urljoin, urlparse
 import requests
 
 from ..config import Settings
-from ..safety import local_targets_for
+from ..safety import local_targets_for, validate_redirect_url
 
 HeartbeatFn = Callable[[str], None]
 
@@ -19,7 +19,7 @@ HeartbeatFn = Callable[[str], None]
 class AuditRunner:
     """按固定步骤调用 claude-seo 脚本，产出结构化检查结果。不修改 claude-seo 检出。"""
 
-    def __init__(self, settings: Settings, task_id: str, url: str, work_dir: Path):
+    def __init__(self, settings: Settings, task_id: str, url: str, work_dir: Path, deadline_ts: float | None = None):
         self.settings = settings
         self.task_id = task_id
         self.url = url
@@ -30,6 +30,22 @@ class AuditRunner:
         self.local_targets = local_targets_for(self.host, settings)
         self.artifacts: dict[str, Any] = {}
         self.limitations: list[str] = []
+        self.deadline_ts = deadline_ts
+
+    def _check_deadline(self) -> None:
+        if self.deadline_ts is None:
+            return
+        left = self.deadline_ts - time.time()
+        if left <= 0:
+            raise TimeoutError("单次审计超时")
+
+    def _remaining_timeout(self, desired: int) -> int:
+        if self.deadline_ts is None:
+            return desired
+        left = int(self.deadline_ts - time.time())
+        if left <= 0:
+            raise TimeoutError("单次审计超时")
+        return max(1, min(desired, left))
 
     def _env(self) -> dict[str, str]:
         env = os.environ.copy()
@@ -46,19 +62,42 @@ class AuditRunner:
         timeout: int = 300,
         out_path: Optional[Path] = None,
     ) -> dict[str, Any]:
+        import threading
+
         script_path = self.settings.claude_seo_root / "scripts" / script
         cmd = [str(self.settings.claude_seo_python), str(script_path), *args]
+        stop = threading.Event()
+
+        def _hb_loop() -> None:
+            hb = getattr(self, "_heartbeat", None)
+            while not stop.wait(20):
+                try:
+                    self._check_deadline()
+                    if hb:
+                        stage = "fetch" if any(x in script for x in ("crawl", "sitemap", "render")) else "check"
+                        hb(stage)
+                except TimeoutError:
+                    break
+                except Exception:
+                    break
+
+        th = threading.Thread(target=_hb_loop, daemon=True)
+        th.start()
         try:
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                env=self._env(),
-                cwd=str(self.settings.claude_seo_root),
-            )
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "error": f"{script} 超时（{timeout}s）", "stdout": "", "stderr": ""}
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=self._remaining_timeout(timeout),
+                    env=self._env(),
+                    cwd=str(self.settings.claude_seo_root),
+                )
+            except subprocess.TimeoutExpired:
+                return {"ok": False, "error": f"{script} 超时（{timeout}s）", "stdout": "", "stderr": ""}
+        finally:
+            stop.set()
+            th.join(timeout=1)
 
         stdout = proc.stdout or ""
         stderr = proc.stderr or ""
@@ -92,7 +131,7 @@ class AuditRunner:
             url,
         ]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=self._env())
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=self._remaining_timeout(timeout), env=self._env())
         except subprocess.TimeoutExpired:
             return {"ok": False, "error": "Chrome 渲染超时"}
         html = proc.stdout or ""
@@ -115,7 +154,7 @@ class AuditRunner:
             f"--output-path={dest}",
         ]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180, env=self._env())
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=self._remaining_timeout(180), env=self._env())
         except subprocess.TimeoutExpired:
             return {"ok": False, "error": "Lighthouse 超时"}
         if not dest.exists():
@@ -160,6 +199,8 @@ class AuditRunner:
 
     def run(self, heartbeat: HeartbeatFn) -> dict[str, Any]:
         t0 = time.time()
+        self._heartbeat = heartbeat
+        self._check_deadline()
         heartbeat("fetch")
 
         # 1) 原始首页
@@ -181,6 +222,7 @@ class AuditRunner:
         if not rendered.get("ok"):
             self.limitations.append("Chrome 无头渲染首页失败，后续部分检查改用原始 HTML")
 
+        self._check_deadline()
         # 3) robots + sitemap
         heartbeat("fetch")
         robots_url = urljoin(self.url, "/robots.txt")
@@ -200,6 +242,7 @@ class AuditRunner:
         )
         self.artifacts["sitemap"] = {"ok": sitemap["ok"], "error": sitemap.get("error"), "data": sitemap.get("data")}
 
+        self._check_deadline()
         # 4) crawl
         heartbeat("fetch")
         crawl_out = self.raw_dir / "crawl-summary.json"
@@ -241,6 +284,7 @@ class AuditRunner:
             if meta.get("crawl_blocked_reason"):
                 raise RuntimeError(f"爬取被 robots 阻止：{meta.get('crawl_blocked_reason')}")
 
+        self._check_deadline()
         heartbeat("check")
         # 5) page_checks
         page_file = self.raw_dir / "homepage.html"
@@ -315,6 +359,7 @@ class AuditRunner:
         else:
             self.artifacts["keyword_discover"] = {"ok": False, "error": "no crawl"}
 
+        self._check_deadline()
         # 10) lighthouse
         heartbeat("check")
         lh = self._lighthouse(self.url, self.raw_dir / "lh-home-mobile.json", "mobile")
@@ -322,6 +367,7 @@ class AuditRunner:
         if not lh.get("ok"):
             self.limitations.append("本机 Lighthouse 未产出结果，性能分为启发式估计")
 
+        self._check_deadline()
         # 11) sitemap URL header probe（检测 X-Robots-Tag noindex 等）
         heartbeat("check")
         probe = self._probe_sitemap_urls(sitemap.get("data"), crawl_data)
@@ -408,7 +454,9 @@ class AuditRunner:
         import url_safety  # type: ignore
 
         os.environ["CLAUDE_SEO_LOCAL_TARGETS"] = self.local_targets
-        for u in uniq:
+        for i, u in enumerate(uniq):
+            if i % 10 == 0:
+                self._check_deadline()
             try:
                 resp = url_safety.safe_requests_head(
                     u,

@@ -17,6 +17,7 @@ SEVERITY_CN = {
     "low": "低",
     "info": "提示",
 }
+SEVERITY_ORDER = ["critical", "high", "medium", "low", "info"]
 
 
 def _esc(text: Any) -> str:
@@ -27,72 +28,124 @@ def build_markdown_report(task_id: str, scored: dict[str, Any], generated_at: st
     meta = scored.get("meta") or {}
     url = meta.get("url") or ""
     health = scored.get("health_score")
-    lines = [
+    tops = scored.get("top_findings") or []
+    conclusion = scored.get("conclusion") or (tops[0] if tops else "见下列发现")
+
+    lines: list[str] = [
         "# SEO 审计报告",
         "",
         f"- 任务编号：{task_id}",
         f"- 审计对象：**{url}**",
         f"- 生成时间：{generated_at}（Asia/Shanghai）",
-        "- 检查方式：claude-seo 脚本只读审计；写报告 key 未配置时使用模板文字",
+        "- 检查方式：claude-seo 脚本只读审计；写报告 key 未配置时使用模板文字（含证据、影响与建议）",
+        "- 说明：分数按发现严重程度与类别上限启发式计算，与人工判断分可能不同，但应反映同类问题轻重",
         "",
         "---",
         "",
-        "## 1. 结论",
+        "## 1. 结论（先看这里）",
         "",
         f"**SEO 健康分：{health} / 100**（7 类加权）。",
         "",
+        f"**最大的问题：{conclusion}**",
+        "",
     ]
-    tops = scored.get("top_findings") or []
     if tops:
-        lines.append("主要发现：")
+        lines.append("前几大阻碍：")
         for i, t in enumerate(tops, 1):
-            lines.append(f"{i}. {t}")
+            # 找到对应 severity
+            sev = ""
+            for f in scored.get("findings") or []:
+                if f.get("title") == t:
+                    sev = SEVERITY_CN.get(str(f.get("severity")), str(f.get("severity")))
+                    break
+            prefix = f"**{sev}**：" if sev else ""
+            lines.append(f"{i}. {prefix}{t}")
         lines.append("")
+    lines.append("最大的改进杠杆：优先处理「严重/高」级别中影响收录与主内容的问题，再处理性能与增强项。")
+    lines.append("")
 
-    lines.extend(["## 2. 覆盖范围与数据限制", ""])
-    lines.append("| 项目 | 结果 |")
-    lines.append("|---|---|")
+    lines.extend(["## 2. 覆盖范围与数据限制", "", "| 项目 | 结果 |", "|---|---|"])
     lines.append(f"| 爬取页数 | {meta.get('pages_crawled', '—')} |")
     probe = meta.get("sitemap_probe") or {}
     lines.append(
-        f"| 站点 URL 探测 | 列出 {probe.get('urls_listed', '—')}，检查 {probe.get('checked', '—')}，noindex {probe.get('x_robots_noindex', '—')} |"
+        f"| 站点 URL 探测 | 列出 {probe.get('urls_listed', '—')}，检查 {probe.get('checked', '—')}，响应头 noindex {probe.get('x_robots_noindex', '—')} |"
     )
+    if probe.get("samples"):
+        samp = probe["samples"][0]
+        lines.append(f"| noindex 示例 | {samp.get('url')} → {samp.get('x_robots_tag')} |")
     lh = meta.get("lighthouse") or {}
     if lh:
         lines.append(
-            f"| Lighthouse 移动端 | 性能分 {lh.get('performance_score')}, LCP {lh.get('lcp')}, CLS {lh.get('cls')} |"
+            f"| Lighthouse 移动端（实验室） | 性能分 {lh.get('performance_score')}，LCP {lh.get('lcp')}，CLS {lh.get('cls')}，TBT {lh.get('tbt')} |"
         )
+    lines.append(f"| HSTS | present={meta.get('transport_hsts_present')} |")
     for lim in scored.get("limitations") or []:
         lines.append(f"| 限制 | {lim} |")
     lines.append("")
 
-    lines.extend(["## 3. 加权得分", "", "| 类别 | 得分 | 权重 |", "|---|---|---|"])
+    lines.extend(
+        [
+            "## 3. 加权得分",
+            "",
+            "| 类别 | 得分 | 权重 |",
+            "|---|---|---|",
+        ]
+    )
     for cat in scored.get("categories") or []:
         lines.append(f"| {cat['name']} | {cat['score']} | {cat['weight']} |")
     lines.append("")
+    lines.append(f"健康分 = 各类得分按权重加权平均后四舍五入 = **{health}**。")
+    lines.append("")
 
-    lines.extend(["## 4. 发现列表", ""])
+    lines.extend(["## 4. 发现列表（按严重程度）", ""])
+    all_findings = [f for f in (scored.get("findings") or []) if f.get("severity") != "info"]
+    all_findings.sort(key=lambda f: SEVERITY_ORDER.index(str(f.get("severity"))) if str(f.get("severity")) in SEVERITY_ORDER else 9)
+
+    if not all_findings:
+        lines.append("未发现非提示级问题。")
+        lines.append("")
+    else:
+        for i, f in enumerate(all_findings, 1):
+            sev = SEVERITY_CN.get(str(f.get("severity")), str(f.get("severity")))
+            lines.append(f"### {i}. [{sev}] {f.get('title')}")
+            lines.append("")
+            lines.append(f"- **类别**：{f.get('category')}")
+            if f.get("evidence"):
+                lines.append(f"- **证据**：{f.get('evidence')}")
+            if f.get("impact"):
+                lines.append(f"- **影响**：{f.get('impact')}")
+            if f.get("recommendation"):
+                lines.append(f"- **建议**：{f.get('recommendation')}")
+            lines.append("")
+
+    # 按类别再汇总一份，方便对照 7 类
+    lines.extend(["## 5. 按类别查看", ""])
     for cat in scored.get("categories") or []:
         findings = cat.get("findings") or []
-        if not findings:
-            continue
-        lines.append(f"### {cat['name']}（{cat['score']}）")
+        lines.append(f"### {cat['name']}（{cat['score']} / 权重 {cat['weight']}）")
         lines.append("")
+        if not findings:
+            lines.append("无非提示级发现。")
+            lines.append("")
+            continue
         for f in findings:
-            sev = SEVERITY_CN.get(f.get("severity"), f.get("severity"))
+            sev = SEVERITY_CN.get(str(f.get("severity")), str(f.get("severity")))
             lines.append(f"- **[{sev}] {f.get('title')}**")
             if f.get("evidence"):
                 lines.append(f"  - 证据：{f.get('evidence')}")
+            if f.get("impact"):
+                lines.append(f"  - 影响：{f.get('impact')}")
             if f.get("recommendation"):
                 lines.append(f"  - 建议：{f.get('recommendation')}")
         lines.append("")
 
     lines.extend(
         [
-            "## 5. 说明",
+            "## 6. 说明",
             "",
-            "本报告由极光效能部 SEO 优化站模板生成。分数按发现严重程度启发式扣分，与人工判断分可能不同。",
-            "检查只读，不登录目标站，不提交表单，不提交 IndexNow。",
+            "- 本报告由极光效能部 SEO 优化站模板生成，不调用外部大模型。",
+            "- 检查只读：不登录目标站，不提交表单，不提交 IndexNow，不修改对方配置。",
+            "- 下载与展示均按任务编号隔离，不暴露服务器任意路径。",
             "",
         ]
     )
@@ -101,7 +154,7 @@ def build_markdown_report(task_id: str, scored: dict[str, Any], generated_at: st
 
 def build_action_plan(task_id: str, scored: dict[str, Any], generated_at: str) -> str:
     meta = scored.get("meta") or {}
-    findings = [f for f in (scored.get("findings") or []) if f.get("severity") in ("critical", "high", "medium")]
+    findings = [f for f in (scored.get("findings") or []) if f.get("severity") in ("critical", "high", "medium", "low")]
     lines = [
         "# SEO 行动计划",
         "",
@@ -112,8 +165,8 @@ def build_action_plan(task_id: str, scored: dict[str, Any], generated_at: str) -
         "",
         "## 立即处理（1–2 周）",
         "",
-        "| # | 任务 | 优先级 | 建议 |",
-        "|---|---|---|---|",
+        "| # | 任务 | 优先级 | 证据摘要 | 建议 | 验证 |",
+        "|---|---|---|---|---|---|",
     ]
     n = 0
     for f in findings:
@@ -121,27 +174,40 @@ def build_action_plan(task_id: str, scored: dict[str, Any], generated_at: str) -
             continue
         n += 1
         pri = "严重" if f.get("severity") == "critical" else "高"
-        lines.append(f"| {n} | {f.get('title')} | {pri} | {f.get('recommendation')} |")
+        ev = (f.get("evidence") or "")[:120].replace("|", "/")
+        lines.append(
+            f"| {n} | {f.get('title')} | {pri} | {ev} | {f.get('recommendation')} | 修复后再跑一次本站审计，确认该条消失或降级 |"
+        )
     if n == 0:
-        lines.append("| 1 | 暂无严重/高优先级项 | — | 保持巡检 |")
-
-    lines.extend(["", "## 策略性投入（2–8 周）", "", "| # | 任务 | 优先级 | 建议 |", "|---|---|---|---|"])
-    m = 0
-    for f in findings:
-        if f.get("severity") != "medium":
-            continue
-        m += 1
-        lines.append(f"| {m} | {f.get('title')} | 中 | {f.get('recommendation')} |")
-    if m == 0:
-        lines.append("| 1 | 持续优化内容与结构化数据 | 中 | 按巡检对比结果迭代 |")
+        lines.append("| 1 | 暂无严重/高优先级项 | — | — | 保持巡检 | — |")
 
     lines.extend(
         [
             "",
-            "## 复查",
+            "## 策略性投入（2–8 周）",
             "",
-            "- 修复后在本站对同一网址再跑一次手动审计，并在对比页查看分数与问题变化。",
-            "- 需要持续观察的站点，打开定时巡检。",
+            "| # | 任务 | 优先级 | 建议 | 验证 |",
+            "|---|---|---|---|---|",
+        ]
+    )
+    m = 0
+    for f in findings:
+        if f.get("severity") not in ("medium", "low"):
+            continue
+        m += 1
+        pri = "中" if f.get("severity") == "medium" else "低"
+        lines.append(f"| {m} | {f.get('title')} | {pri} | {f.get('recommendation')} | 对比页查看是否仍在 |")
+    if m == 0:
+        lines.append("| 1 | 持续优化内容与结构化数据 | 中 | 按巡检对比结果迭代 | 对比页 |")
+
+    lines.extend(
+        [
+            "",
+            "## 30 天复查",
+            "",
+            "- 对同一网址再跑一次手动审计，对比健康分与 7 类得分。",
+            "- 抽查原先 noindex / 薄内容 / 性能相关 URL 是否改善。",
+            "- 需要持续观察的站点打开定时巡检，在对比页查看新增与消失的问题。",
             "",
         ]
     )
@@ -154,8 +220,8 @@ def markdown_to_html_document(title: str, md_text: str) -> str:
         "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\"/>\n"
         f"<title>{_esc(title)}</title>\n"
         "<style>\n"
-        "body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 920px; margin: 24px auto; padding: 0 16px; color: #1f2937; line-height: 1.6; }\n"
-        "table { border-collapse: collapse; width: 100%; margin: 12px 0; }\n"
+        "body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 920px; margin: 24px auto; padding: 0 16px; color: #1f2937; line-height: 1.65; }\n"
+        "table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 0.95rem; }\n"
         "th, td { border: 1px solid #d1d5db; padding: 8px 10px; text-align: left; vertical-align: top; }\n"
         "th { background: #f3f4f6; }\n"
         "code { background: #f3f4f6; padding: 1px 4px; border-radius: 4px; }\n"

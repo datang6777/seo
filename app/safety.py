@@ -4,7 +4,6 @@ import ipaddress
 import socket
 import sys
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse, urlunparse
 
@@ -13,6 +12,27 @@ from .config import Settings, get_settings
 # 本沙箱 / Clash 假 IP 常用网段；不是真实内网目标，但会被 url_safety 判为非公网。
 FAKE_IP_NETWORKS = (
     ipaddress.ip_network("198.18.0.0/15"),
+)
+
+BLOCKED_HOSTNAMES = {
+    "localhost",
+    "localhost.localdomain",
+    "metadata.google.internal",
+    "metadata",
+    "metadata.goog",
+    "metadata.google.com",
+}
+
+# 即使解析到假 IP，也不许加入 LOCAL_TARGETS / 不许审计
+INTERNALISH_SUFFIXES = (
+    ".localhost",
+    ".local",
+    ".internal",
+    ".intranet",
+    ".corp",
+    ".home",
+    ".lan",
+    ".localdomain",
 )
 
 
@@ -45,23 +65,23 @@ def _is_fake_ip(ip_str: str) -> bool:
 
 def _blocked_hostname(host: str) -> Optional[str]:
     h = host.lower().rstrip(".")
-    blocked = {
-        "localhost",
-        "localhost.localdomain",
-        "metadata.google.internal",
-        "metadata",
-        "metadata.goog",
-    }
-    if h in blocked or h.endswith(".localhost"):
+    if h in BLOCKED_HOSTNAMES:
         return f"禁止访问本机或元数据主机名：{host}"
+    for suf in INTERNALISH_SUFFIXES:
+        if h.endswith(suf):
+            return f"禁止访问内网风格主机名：{host}"
+    # 裸主机名且无点，除少见公网情况外多为本机别名；直接拒绝
+    if "." not in h:
+        return f"禁止访问无点主机名（易指向本机）：{host}"
     return None
 
 
 def validate_public_http_url(url: str, settings: Optional[Settings] = None) -> SafetyResult:
     """校验用户提交的网址。拒绝非 http(s)、带账号密码、本机/内网/链路本地/元数据。
 
-    本机若使用 198.18.x 假 IP DNS，在排除真实危险地址后允许继续，并由执行器
-    为该任务设置 CLAUDE_SEO_LOCAL_TARGETS（与 2026-12-14 审计相同做法）。
+    假 IP DNS（198.18.0.0/15）仅在「主机名本身不是本机/内网/元数据」时，才允许继续审计，
+    并由执行器为该公网主机名设置 CLAUDE_SEO_LOCAL_TARGETS。绝不能把 localhost /
+    内网名 / 元数据名因为解析成假 IP 而放行。
     """
     settings = settings or get_settings()
     raw = (url or "").strip()
@@ -81,18 +101,21 @@ def validate_public_http_url(url: str, settings: Optional[Settings] = None) -> S
     if blocked:
         return SafetyResult(ok=False, reason=blocked)
 
-    # IP 字面量：必须是公网，且不是假 IP（假 IP 字面量无意义）
+    # IP 字面量：必须是公网，且不是假 IP
     try:
-        ip = ipaddress.ip_address(host)
+        ipaddress.ip_address(host)
         if _is_fake_ip(host):
             return SafetyResult(ok=False, reason="不允许直接使用代理假 IP 地址")
         us = _load_url_safety(settings)
         if not us.is_safe_ip(host):
             return SafetyResult(ok=False, reason=f"不允许访问内网或保留地址：{host}")
+        # 公网 IP 字面量可以通过
+        path = parsed.path or "/"
+        normalized = urlunparse((parsed.scheme, parsed.netloc.lower(), path, "", parsed.query, ""))
+        return SafetyResult(ok=True, normalized_url=normalized, host=host.lower(), pinned_ip=host)
     except ValueError:
-        ip = None
+        pass
 
-    # 组装规范化 URL（去掉 fragment）
     path = parsed.path or "/"
     normalized = urlunparse((parsed.scheme, parsed.netloc.lower(), path, "", parsed.query, ""))
 
@@ -102,15 +125,27 @@ def validate_public_http_url(url: str, settings: Optional[Settings] = None) -> S
         return SafetyResult(ok=True, normalized_url=norm, host=host.lower(), pinned_ip=pinned)
     except us.URLSafetyError as exc:
         msg = str(exc)
-        # 假 IP DNS 环境：解析结果全是 198.18.x 时，对「看起来像公网站点」放行
         try:
             infos = socket.getaddrinfo(host, 443 if parsed.scheme == "https" else 80, type=socket.SOCK_STREAM)
             ips = sorted({i[4][0] for i in infos})
         except socket.gaierror:
             return SafetyResult(ok=False, reason=f"无法解析域名：{host}")
 
+        # 任一真实内网/链路本地/元数据 IP → 拒绝（即使混有假 IP）
+        unsafe = []
+        for ip in ips:
+            if _is_fake_ip(ip):
+                continue
+            if not us.is_safe_ip(ip):
+                unsafe.append(ip)
+        if unsafe:
+            return SafetyResult(ok=False, reason=f"域名解析到非公网地址：{', '.join(unsafe)}")
+
         if ips and all(_is_fake_ip(x) for x in ips):
-            # 再确认不是被硬拦截的主机名（上面已查）
+            # 再次确认主机名本身不可疑（上面已查，这里防守）
+            blocked2 = _blocked_hostname(host)
+            if blocked2:
+                return SafetyResult(ok=False, reason=blocked2)
             return SafetyResult(
                 ok=True,
                 normalized_url=normalized,
@@ -120,17 +155,32 @@ def validate_public_http_url(url: str, settings: Optional[Settings] = None) -> S
                 reason="本机 DNS 为假 IP，将按任务白名单调用检查脚本",
             )
 
-        # 真实内网解析
         return SafetyResult(ok=False, reason=f"地址校验未通过：{msg}")
 
 
 def local_targets_for(host: str, settings: Optional[Settings] = None) -> str:
+    """只把已经通过公网校验的主机名写入 LOCAL_TARGETS。拒绝本机/内网/元数据名。"""
     settings = settings or get_settings()
-    parts = [p.strip() for p in (settings.claude_seo_local_targets or "").split(",") if p.strip()]
-    host = host.lower().rstrip(".")
-    if host and host not in parts:
-        parts.append(host)
-    www = f"www.{host}"
-    if host and not host.startswith("www.") and www not in parts:
-        parts.append(www)
+    parts = []
+    for p in (settings.claude_seo_local_targets or "").split(","):
+        p = p.strip().lower().rstrip(".")
+        if not p:
+            continue
+        # 配置里若误写了危险名，丢弃
+        if _blocked_hostname(p.split(":")[0]):
+            continue
+        parts.append(p)
+
+    host = (host or "").lower().rstrip(".")
+    if host and not _blocked_hostname(host):
+        if host not in parts:
+            parts.append(host)
+        www = f"www.{host}"
+        if not host.startswith("www.") and www not in parts and not _blocked_hostname(www):
+            parts.append(www)
     return ",".join(parts)
+
+
+def validate_redirect_url(url: str, settings: Optional[Settings] = None) -> SafetyResult:
+    """跳转目标必须重新走同一套校验；失败则不可继续跟随。"""
+    return validate_public_http_url(url, settings)

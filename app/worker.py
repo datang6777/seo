@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import json
+import multiprocessing as mp
 import signal
-import sys
 import time
 import traceback
-from pathlib import Path
+from urllib.parse import urlparse
 
 from .auditor.compare import compare_scored, run_drift_compare
 from .auditor.report import generate_reports
@@ -17,6 +16,7 @@ from .db import (
     claim_next_task,
     complete_task,
     connect,
+    count_queued,
     create_task,
     due_monitor_sites,
     fail_stale_running,
@@ -31,8 +31,6 @@ from .db import (
     touch_heartbeat,
 )
 from .safety import validate_public_http_url
-from urllib.parse import urlparse
-
 
 RUNNING = True
 
@@ -42,7 +40,7 @@ def _stop(*_args):
     RUNNING = False
 
 
-def process_task(task: dict) -> None:
+def process_task(task: dict, deadline_ts: float | None = None) -> None:
     settings = get_settings()
     task_id = task["id"]
     url = task["url"]
@@ -57,8 +55,11 @@ def process_task(task: dict) -> None:
         with connect(settings) as conn:
             touch_heartbeat(conn, task_id, "fetch")
 
-        runner = AuditRunner(settings, task_id, url, work_dir)
+        runner = AuditRunner(settings, task_id, url, work_dir, deadline_ts=deadline_ts)
         raw = runner.run(heartbeat)
+
+        if deadline_ts is not None and time.time() > deadline_ts:
+            raise TimeoutError("单次审计超时")
 
         heartbeat("report")
         scored = build_scored_result(raw)
@@ -91,6 +92,9 @@ def process_task(task: dict) -> None:
                     drift = run_drift_compare(settings, url, host)
                     compare["page_drift"] = drift
 
+        if deadline_ts is not None and time.time() > deadline_ts:
+            raise TimeoutError("单次审计超时")
+
         heartbeat("report")
         paths = generate_reports(task_id=task_id, scored=scored, reports_dir=settings.reports_dir)
         scored.setdefault("meta", {})["report_paths"] = paths
@@ -100,7 +104,7 @@ def process_task(task: dict) -> None:
                 conn,
                 task_id,
                 health_score=int(scored["health_score"]),
-                scores={"categories": scored["categories"], "top_findings": scored.get("top_findings")},
+                scores={"categories": scored["categories"], "top_findings": scored.get("top_findings"), "conclusion": scored.get("conclusion")},
                 findings=scored.get("findings") or [],
                 meta=scored.get("meta") or {},
                 compare=compare,
@@ -109,12 +113,45 @@ def process_task(task: dict) -> None:
                 site = get_site(conn, site_id)
                 if site and not site.get("baseline_task_id"):
                     set_site_baseline(conn, site_id, task_id)
-                # 若开启巡检，完成一次后刷新 next_run（定时入队时也会 bump）
+    except TimeoutError:
+        with connect(settings) as conn:
+            fail_task(conn, task_id, "单次审计超时", stage="failed")
+        raise
     except Exception as exc:  # noqa: BLE001
         err = f"{type(exc).__name__}: {exc}"
         traceback.print_exc()
         with connect(settings) as conn:
             fail_task(conn, task_id, err[:2000], stage="failed")
+
+
+def _process_task_entry(task: dict, deadline_ts: float | None) -> None:
+    """子进程入口。"""
+    process_task(task, deadline_ts=deadline_ts)
+
+
+def run_task_with_timeout(task: dict, timeout_sec: int) -> None:
+    """超过上限时终止子进程，标记失败，再继续下一个。"""
+    deadline = time.time() + timeout_sec
+    ctx = mp.get_context("fork")
+    proc = ctx.Process(target=_process_task_entry, args=(task, deadline))
+    proc.start()
+    proc.join(timeout_sec + 5)
+    if proc.is_alive():
+        proc.terminate()
+        proc.join(10)
+        if proc.is_alive():
+            proc.kill()
+            proc.join(5)
+        settings = get_settings()
+        with connect(settings) as conn:
+            t = get_task(conn, task["id"])
+            if t and t["status"] == "running":
+                fail_task(conn, task["id"], "单次审计超时（已终止执行进程）", stage="failed")
+        print(f"[worker] timeout killed {task['id']}", flush=True)
+        return
+    if proc.exitcode not in (0, None):
+        # 子进程已自行 fail_task 或 complete
+        print(f"[worker] child exit {proc.exitcode} for {task['id']}", flush=True)
 
 
 def enqueue_due_monitors() -> None:
@@ -129,12 +166,8 @@ def enqueue_due_monitors() -> None:
             host = safety.host
             active = find_active_task_for_host(conn, host)
             if active:
-                # 已有未完成任务：跳过这一次，但仍顺延下次，避免狂打
                 bump_site_next_run(conn, site["id"], int(site["monitor_interval_hours"] or 168))
                 continue
-            # 队列上限：超过则延后，不丢弃站点配置
-            from .db import count_queued
-
             if count_queued(conn) >= settings.queue_limit:
                 break
             create_task(
@@ -167,9 +200,6 @@ def main() -> None:
                 traceback.print_exc()
             last_sched = now
 
-        with connect(settings) as conn:
-            # claim uses its own transaction; reopen
-            pass
         conn = connect(settings)
         try:
             task = claim_next_task(conn)
@@ -180,15 +210,8 @@ def main() -> None:
             time.sleep(2)
             continue
 
-        # 单次超时保护：在子逻辑外层用时间检查（脚本内部也有 timeout）
-        started = time.time()
         print(f"[worker] claim {task['id']} {task['url']}", flush=True)
-        process_task(task)
-        if time.time() - started > settings.task_timeout_sec:
-            with connect(settings) as conn:
-                t = get_task(conn, task["id"])
-                if t and t["status"] == "running":
-                    fail_task(conn, task["id"], "单次审计超时", stage="failed")
+        run_task_with_timeout(task, settings.task_timeout_sec)
         print(f"[worker] done {task['id']}", flush=True)
 
     print("[worker] stopped", flush=True)
