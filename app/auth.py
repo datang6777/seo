@@ -88,6 +88,8 @@ def can_view_task(user: Optional[dict[str, Any]], task: dict[str, Any], site: Op
     """
     if not user:
         return False
+    if user.get("is_internal"):
+        return True  # 内部账号为管理员，可查看全部任务/报告
     owner = task.get("owner_user_id")
     if owner:
         return owner == user["id"]

@@ -1,0 +1,31 @@
+services:
+  web:
+    build: .
+    ports:
+      - "8765:8765"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8765"
+      DATA_DIR: /data
+      # 按需在 .env 或这里配置：REGISTER_INVITE_CODE / ALERT_WEBHOOK_URL 等
+    volumes:
+      - seo-data:/data
+      # 全量审计需要 claude-seo 检出，取消下一行注释并改成本机路径：
+      # - /path/to/claude-seo:/opt/claude-seo:ro
+    restart: unless-stopped
+
+  worker:
+    build: .
+    command: ["python", "run_worker.py"]
+    environment:
+      DATA_DIR: /data
+      WORKER_CONCURRENCY: "2"
+    volumes:
+      - seo-data:/data
+      # - /path/to/claude-seo:/opt/claude-seo:ro
+    restart: unless-stopped
+    depends_on:
+      - web
+
+volumes:
+  seo-data:

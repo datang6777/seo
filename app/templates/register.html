@@ -40,6 +40,12 @@
           <label for="password2">确认密码</label>
           <input id="password2" name="password2" type="password" autocomplete="new-password" required minlength="8" placeholder="再次输入密码"/>
         </div>
+        {% if need_invite %}
+        <div class="ops-field">
+          <label for="invite_code">邀请码</label>
+          <input id="invite_code" name="invite_code" required placeholder="请填写管理员提供的邀请码"/>
+        </div>
+        {% endif %}
         <button class="ops-submit" type="submit">注册并登录</button>
       </form>
       <p class="ops-switch">已有账号？<a href="/login">返回登录</a></p>

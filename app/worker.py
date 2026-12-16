@@ -35,6 +35,9 @@ from .db import (
     touch_heartbeat,
     now_iso,
 )
+from .alerts import check_monitor_alert
+from .auditor.compare import issue_key
+from .db import list_finding_marks, site_key_for_task, update_mark_verify
 from .safety import validate_public_http_url
 
 RUNNING = True
@@ -78,13 +81,16 @@ def process_task(task: dict, deadline_ts: float | None = None) -> None:
         with connect(settings) as conn:
             touch_heartbeat(conn, task_id, "fetch")
 
-        runner = AuditRunner(settings, task_id, url, work_dir, deadline_ts=deadline_ts)
+        runner = AuditRunner(
+            settings, task_id, url, work_dir, deadline_ts=deadline_ts,
+            mode=task.get("mode") or "full",
+        )
         raw = runner.run(heartbeat)
 
         if deadline_ts is not None and time.time() > deadline_ts:
             raise TimeoutError("单次审计超时")
 
-        heartbeat("report")
+        heartbeat("scoring")
         scored = build_scored_result(raw)
 
         compare = None
@@ -115,6 +121,13 @@ def process_task(task: dict, deadline_ts: float | None = None) -> None:
 
         heartbeat("report")
         paths = generate_reports(task_id=task_id, scored=scored, reports_dir=settings.reports_dir)
+
+        previous_task = None
+        site_row = None
+        if site_id:
+            with connect(settings) as conn:
+                site_row = get_site(conn, site_id)
+                previous_task = latest_completed_for_site(conn, site_id, before_task_id=task_id)
         scored.setdefault("meta", {})["report_paths"] = paths
 
         with connect(settings) as conn:
@@ -131,6 +144,25 @@ def process_task(task: dict, deadline_ts: float | None = None) -> None:
                 site = get_site(conn, site_id)
                 if site and not site.get("baseline_task_id"):
                     set_site_baseline(conn, site_id, task_id)
+            # 问题闭环核对：已标记修复的问题在本次是否仍出现
+            present_keys = {
+                issue_key(f) for f in (scored.get("findings") or []) if f.get("severity") != "info"
+            }
+            update_mark_verify(conn, site_key_for_task(task), present_keys, task_id)
+
+        # 定时巡检告警（分数下跌超阈值 / 新增高级别问题）
+        if task.get("source") == "scheduled":
+            try:
+                check_monitor_alert(
+                    settings,
+                    site=site_row,
+                    url=url,
+                    current_score=int(scored["health_score"]),
+                    current_findings=scored.get("findings") or [],
+                    previous_task=previous_task,
+                )
+            except Exception:
+                traceback.print_exc()
     except TimeoutError:
         with connect(settings) as conn:
             fail_task(conn, task_id, "单次审计超时", stage="failed")
@@ -152,7 +184,7 @@ def _process_task_entry(task: dict, deadline_ts: float | None) -> None:
 def run_task_with_timeout(task: dict, timeout_sec: int) -> None:
     """超过上限时终止子进程，标记失败，再继续下一个。"""
     deadline = time.time() + timeout_sec
-    ctx = mp.get_context("fork")
+    ctx = mp.get_context("spawn")  # 并发线程中 fork 易死锁，spawn 干净启动
     proc = ctx.Process(target=_process_task_entry, args=(task, deadline))
     proc.start()
     proc.join(timeout_sec + 5)
@@ -199,6 +231,7 @@ def enqueue_due_monitors() -> None:
                 normalized_host=host,
                 source="scheduled",
                 site_id=site["id"],
+                mode="full",
             )
             bump_site_next_run(conn, site["id"], int(site["monitor_interval_hours"] or 168))
 
@@ -236,6 +269,9 @@ def main() -> None:
     signal.signal(signal.SIGTERM, _stop)
     print(f"[worker] started data={settings.data_dir}", flush=True)
 
+    concurrency = max(1, int(settings.worker_concurrency or 1))
+    print(f"[worker] concurrency={concurrency}", flush=True)
+    active: list[threading.Thread] = []
     last_sched = 0.0
     while RUNNING:
         with connect(settings) as conn:
@@ -249,9 +285,14 @@ def main() -> None:
                 traceback.print_exc()
             last_sched = now
 
+        active = [t for t in active if t.is_alive()]
+        if len(active) >= concurrency:
+            time.sleep(1)
+            continue
+
         conn = connect(settings)
         try:
-            task = claim_next_task(conn)
+            task = claim_next_task(conn, max_running=concurrency)
         finally:
             conn.close()
 
@@ -259,10 +300,18 @@ def main() -> None:
             time.sleep(2)
             continue
 
-        print(f"[worker] claim {task['id']} {task['url']}", flush=True)
-        run_task_with_timeout(task, settings.task_timeout_sec)
-        print(f"[worker] done {task['id']}", flush=True)
+        print(f"[worker] claim {task['id']} {task['url']} mode={task.get('mode') or 'full'}", flush=True)
 
+        def _run(t=task):
+            run_task_with_timeout(t, settings.task_timeout_sec)
+            print(f"[worker] done {t['id']}", flush=True)
+
+        th = threading.Thread(target=_run, daemon=True)
+        th.start()
+        active.append(th)
+
+    for th in active:
+        th.join(timeout=10)
     print("[worker] stopped", flush=True)
 
 

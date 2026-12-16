@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Any, Optional
@@ -7,13 +8,20 @@ from urllib.parse import urlparse
 
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import Response
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from .config import get_settings
 from .db import (
+    clear_login_failures,
     count_queued,
+    find_recent_completed,
+    list_finding_marks,
+    login_failure_count,
+    record_login_failure,
+    site_key_for_task,
+    upsert_finding_mark,
     create_task,
     find_active_task_for_host,
     get_site,
@@ -56,7 +64,10 @@ def fmt_time(value):
 _LABELS = {
     "manual": "手动", "scheduled": "定时巡检", "site": "站点",
     "queued": "排队中", "running": "执行中", "completed": "已完成", "failed": "失败",
-    "fetch": "抓取", "check": "检查", "report": "生成报告",
+    "fetch": "抓取", "check": "检查", "lighthouse": "性能测试", "scoring": "评分", "report": "生成报告",
+    "quick": "快速检查", "full": "全量审计",
+    "pending": "待处理", "fixed": "已修复", "ignored": "忽略",
+    "not_fixed": "未真修复", "confirmed_fixed": "已确认修复",
     "critical": "严重", "high": "高", "medium": "中", "low": "低", "info": "提示",
     "warn": "警告", "warning": "警告", "error": "错误",
     "Technical SEO": "技术 SEO", "Content Quality": "内容质量", "On-Page SEO": "页面 SEO",
@@ -248,6 +259,26 @@ def enrich_task(conn, task: dict[str, Any]) -> dict[str, Any]:
     out["meta"] = loads_json(task.get("meta_json"), {})
     out["compare"] = loads_json(task.get("compare_json"), None)
     return out
+
+
+def attach_finding_marks(conn, task: dict[str, Any]) -> dict[str, Any]:
+    """给问题清单附加稳定 issue_key、闭环标记状态，并算出已确认修复列表。"""
+    from .auditor.compare import issue_key
+
+    marks = {m["issue_key"]: m for m in list_finding_marks(conn, site_key_for_task(task))}
+    present = set()
+    for f in task.get("findings") or []:
+        key = issue_key(f)
+        f["issue_key"] = key
+        present.add(key)
+        mark = marks.get(key)
+        f["mark_status"] = mark["status"] if mark else "pending"
+        f["verify_status"] = mark.get("verify_status") or "" if mark else ""
+    task["confirmed_fixed"] = [
+        m for k, m in marks.items()
+        if m.get("status") == "fixed" and k not in present
+    ]
+    return task
 
 
 def render(request: Request, name: str, ctx: dict[str, Any], status_code: int = 200):
@@ -505,7 +536,10 @@ def create_audit(
     url: str = Form(...),
     site_id: str = Form(""),
     project_code: str = Form(""),
+    mode: str = Form("full"),
+    force_refresh: Optional[str] = Form(None),
 ):
+    mode = mode if mode in ("quick", "full") else "full"
     safety = validate_public_http_url(url)
     if not safety.ok:
         with db_session() as conn:
@@ -539,7 +573,15 @@ def create_audit(
         else:
             site = None
 
-        active = find_active_task_for_host(conn, safety.host)
+        # 结果缓存：时间窗内同网址+同模式的完成结果直接复用（可强制刷新绕过）
+        if not force_refresh:
+            cached = find_recent_completed(
+                conn, safety.normalized_url, mode, settings.result_cache_hours
+            )
+            if cached and can_view_task(user, cached, _site_of(conn, cached)):
+                return RedirectResponse(f"/tasks/{cached['id']}?cached=1", status_code=303)
+
+        active = find_active_task_for_host(conn, safety.host, mode)
         if active:
             if can_view_task(user, active, _site_of(conn, active)):
                 return RedirectResponse(f"/tasks/{active['id']}?dedup=1", status_code=303)
@@ -558,6 +600,7 @@ def create_audit(
             source="manual",
             site_id=sid,
             owner_user_id=user["id"],
+            mode=mode,
         )
     return RedirectResponse(f"/tasks/{task['id']}", status_code=303)
 
@@ -569,7 +612,7 @@ def audit_site(request: Request, site_id: str):
         if not site:
             raise HTTPException(404, "站点不存在")
         url = site["url"]
-    return create_audit(request=request, url=url, site_id=site_id)
+    return create_audit(request=request, url=url, site_id=site_id, mode="full")
 
 
 @app.get("/tasks", response_class=HTMLResponse)
@@ -608,14 +651,14 @@ def history_page(request: Request, status: str = "", q: str = "", page: int = 1)
 
 
 @app.get("/tasks/{task_id}", response_class=HTMLResponse)
-def task_page(request: Request, task_id: str, dedup: Optional[str] = None):
+def task_page(request: Request, task_id: str, dedup: Optional[str] = None, cached: Optional[str] = None):
     with db_session() as conn:
         _, task = load_visible_task(conn, request, task_id)
         task = enrich_task(conn, task)
     return templates.TemplateResponse(
         request,
         "task.html",
-        {"title": "任务详情", "nav": "history", "task": task, "dedup": bool(dedup)},
+        {"title": "任务详情", "nav": "history", "task": task, "dedup": bool(dedup), "cached": bool(cached)},
     )
 
 
@@ -630,7 +673,7 @@ def task_api(request: Request, task_id: str):
 def result_page(request: Request, task_id: str):
     with db_session() as conn:
         _, task = load_visible_task(conn, request, task_id)
-        task = enrich_task(conn, task)
+        task = attach_finding_marks(conn, enrich_task(conn, task))
     if task["status"] != "completed":
         return RedirectResponse(f"/tasks/{task_id}", status_code=303)
     return templates.TemplateResponse(request, "result.html", {"title": "审计结果", "nav": "history", "task": task})
@@ -692,6 +735,114 @@ def _baseline_for(conn, task, user=None):
     return None
 
 
+@app.get("/api/tasks/{task_id}/events")
+async def task_events(request: Request, task_id: str):
+    """SSE 推送任务阶段进度；终态后关闭。前端保留轮询兜底。"""
+    with db_session() as conn:
+        load_visible_task(conn, request, task_id)
+
+    async def gen():
+        last = None
+        for _ in range(3600):
+            if await request.is_disconnected():
+                break
+            with db_session() as conn:
+                task = get_task(conn, task_id)
+                if not task:
+                    yield "event: error\ndata: {\"detail\": \"任务不存在\"}\n\n"
+                    break
+                payload = {
+                    "id": task["id"],
+                    "status": task["status"],
+                    "stage": task.get("stage"),
+                    "queue_ahead": queue_position(conn, task_id) if task["status"] == "queued" else 0,
+                    "health_score": task.get("health_score"),
+                    "error_message": task.get("error_message"),
+                    "heartbeat_at": task.get("heartbeat_at"),
+                }
+            text = json.dumps(payload, ensure_ascii=False)
+            if text != last:
+                yield f"event: progress\ndata: {text}\n\n"
+                last = text
+            else:
+                yield ": keepalive\n\n"
+            if payload["status"] in ("completed", "failed"):
+                break
+            await asyncio.sleep(1)
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post("/tasks/{task_id}/findings/mark")
+def mark_finding(
+    request: Request,
+    task_id: str,
+    issue_key: str = Form(...),
+    title: str = Form(""),
+    category: str = Form(""),
+    status: str = Form("pending"),
+):
+    with db_session() as conn:
+        user, task = load_visible_task(conn, request, task_id)
+        upsert_finding_mark(
+            conn,
+            site_key=site_key_for_task(task),
+            issue_key=issue_key.strip(),
+            title=title.strip(),
+            category=category.strip(),
+            status=status.strip(),
+            marked_by=user["id"],
+            last_task_id=task_id,
+        )
+    return RedirectResponse(f"/tasks/{task_id}/result#issues", status_code=303)
+
+
+@app.get("/versus", response_class=HTMLResponse)
+def versus_page(request: Request, a: str = "", b: str = ""):
+    """竞品对比：选两个已完成任务并排对比。"""
+    user = require_user(request)
+    with db_session() as conn:
+        completed = [
+            t for t in visible_tasks_for(conn, user, 1000) if t.get("status") == "completed"
+        ]
+        task_a = task_b = None
+        comparison = None
+        if a and b and a != b:
+            _, raw_a = load_visible_task(conn, request, a)
+            _, raw_b = load_visible_task(conn, request, b)
+            if raw_a.get("status") == "completed" and raw_b.get("status") == "completed":
+                task_a = enrich_task(conn, raw_a)
+                task_b = enrich_task(conn, raw_b)
+                from .auditor.compare import compare_scored
+
+                def scored_of(t):
+                    return {
+                        "health_score": t.get("health_score"),
+                        "categories": (t.get("scores") or {}).get("categories") or [],
+                        "findings": t.get("findings") or [],
+                    }
+
+                comparison = compare_scored(scored_of(task_a), scored_of(task_b))
+    return templates.TemplateResponse(
+        request,
+        "versus.html",
+        {
+            "title": "竞品对比",
+            "nav": "versus",
+            "completed": completed,
+            "task_a": task_a,
+            "task_b": task_b,
+            "comparison": comparison,
+            "sel_a": a,
+            "sel_b": b,
+        },
+    )
+
+
 @app.get("/tasks/{task_id}/files/{name}")
 def download_file(request: Request, task_id: str, name: str):
     with db_session() as conn:
@@ -749,13 +900,21 @@ def _set_session_cookie(resp, token: str):
 
 @app.get("/register", response_class=HTMLResponse)
 def register_page(request: Request):
-    return templates.TemplateResponse(request, "register.html", {"title": "注册", "error": None})
+    return templates.TemplateResponse(
+        request, "register.html",
+        {"title": "注册", "error": None, "need_invite": bool(settings.register_invite_code)},
+    )
 
 
 @app.post("/register")
-def register(request: Request, username: str = Form(...), password: str = Form(...), password2: str = Form(...)):
+def register(request: Request, username: str = Form(...), password: str = Form(...), password2: str = Form(...), invite_code: str = Form("")):
     username = username.strip()
     error = None
+    if settings.register_invite_code:
+        import hmac as _hmac
+
+        if not _hmac.compare_digest(invite_code.strip(), settings.register_invite_code):
+            error = "邀请码不正确，请向管理员索取邀请码后再注册"
     if not USERNAME_RE.match(username):
         error = "用户名需为 2–32 位字母、数字、下划线、中划线或中文"
     elif len(password) < 8:
@@ -763,10 +922,10 @@ def register(request: Request, username: str = Form(...), password: str = Form(.
     elif password != password2:
         error = "两次输入的密码不一致"
     if error:
-        return templates.TemplateResponse(request, "register.html", {"title": "注册", "error": error, "username": username}, status_code=400)
+        return templates.TemplateResponse(request, "register.html", {"title": "注册", "error": error, "username": username, "need_invite": bool(settings.register_invite_code)}, status_code=400)
     with db_session() as conn:
         if conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
-            return templates.TemplateResponse(request, "register.html", {"title": "注册", "error": "用户名已被使用，请换一个用户名，或直接去登录", "username": username}, status_code=400)
+            return templates.TemplateResponse(request, "register.html", {"title": "注册", "error": "用户名已被使用，请换一个用户名，或直接去登录", "username": username, "need_invite": bool(settings.register_invite_code)}, status_code=400)
         uid = new_id("user")
         conn.execute(
             "INSERT INTO users(id, username, password_hash, is_internal, created_at) VALUES (?, ?, ?, 0, ?)",
@@ -785,12 +944,25 @@ def login_page(request: Request, next: str = "/", logged_out: Optional[str] = No
 
 @app.post("/login")
 def login(request: Request, username: str = Form(...), password: str = Form(...), next: str = Form("/")):
+    username = username.strip()
+    ip = request.client.host if request.client else ""
     with db_session() as conn:
-        row = conn.execute("SELECT id, password_hash FROM users WHERE username = ?", (username.strip(),)).fetchone()
-    if not row or not auth.verify_password(password, row["password_hash"]):
+        failures = login_failure_count(conn, username, ip, settings.login_lock_minutes)
+        row = conn.execute("SELECT id, password_hash FROM users WHERE username = ?", (username,)).fetchone()
+    if failures >= max(1, settings.login_max_failures):
         return templates.TemplateResponse(
-            request, "login.html", {"title": "登录", "error": "用户名或密码不正确，请检查后重试。没有账号可以先注册。", "next": next, "username": username.strip()}, status_code=401
+            request, "login.html",
+            {"title": "登录", "error": f"登录失败次数过多，已暂时锁定，请 {settings.login_lock_minutes} 分钟后再试。", "next": next, "username": username},
+            status_code=429,
         )
+    if not row or not auth.verify_password(password, row["password_hash"]):
+        with db_session() as conn:
+            record_login_failure(conn, username, ip)
+        return templates.TemplateResponse(
+            request, "login.html", {"title": "登录", "error": "用户名或密码不正确，请检查后重试。没有账号可以先注册。", "next": next, "username": username}, status_code=401
+        )
+    with db_session() as conn:
+        clear_login_failures(conn, username, ip)
     if not next.startswith("/") or next.startswith("//"):
         next = "/"
     token = auth.create_session(row["id"])

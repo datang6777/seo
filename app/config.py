@@ -33,6 +33,19 @@ class Settings(BaseSettings):
     max_sitemap_probe: int = 220
     scheduler_tick_sec: int = 30
     claude_seo_local_targets: str = ""
+    # worker 并发数（同时执行的审计任务数）
+    worker_concurrency: int = 2
+    # 结果缓存：同一网址+模式在此小时数内复用上次完成结果；0 表示关闭
+    result_cache_hours: float = 6
+    # 巡检告警 webhook（企业微信/飞书通用 JSON）；留空只记录日志不发送
+    alert_webhook_url: str = Field(default="", repr=False)
+    # 巡检健康分下跌达到该分数触发告警
+    alert_score_drop: int = 5
+    # 注册邀请码；留空则开放注册（兼容旧部署）
+    register_invite_code: str = Field(default="", repr=False)
+    # 登录限速：窗口内失败达到次数后锁定
+    login_max_failures: int = 5
+    login_lock_minutes: int = 15
 
     @property
     def db_path(self) -> Path:

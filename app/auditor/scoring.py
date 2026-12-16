@@ -4,7 +4,7 @@ import json
 from collections import Counter
 from typing import Any
 
-SCORING_VERSION = "2"
+SCORING_VERSION = "3"
 
 CATEGORY_WEIGHTS = [
     ("Technical SEO", 22),
@@ -401,7 +401,13 @@ def extract_findings(raw: dict[str, Any]) -> list[dict[str, Any]]:
     return uniq
 
 
-def score_categories(findings: list[dict[str, Any]]) -> dict[str, Any]:
+def score_categories(
+    findings: list[dict[str, Any]],
+    checked_categories: set[str] | None = None,
+) -> dict[str, Any]:
+    """按类别评分。未检测的类别 score=None、checked=False，不计入加权，
+    不再用魔法分冒充检测结果。checked_categories 为 None 时视为全部已检测
+    （兼容直接传入 findings 的旧调用）。"""
     by_cat: dict[str, list[dict[str, Any]]] = {name: [] for name, _ in CATEGORY_WEIGHTS}
     for f in findings:
         cat = f.get("category") or "Technical SEO"
@@ -412,30 +418,30 @@ def score_categories(findings: list[dict[str, Any]]) -> dict[str, Any]:
     weight_total = 0
     for name, weight in CATEGORY_WEIGHTS:
         cat_findings = [f for f in (by_cat.get(name) or []) if f.get("severity") != "info"]
-        info_only = (by_cat.get(name) or []) and not cat_findings
-
-        if not (by_cat.get(name) or []):
-            score = 78  # 无数据时不给高分满分
-        elif info_only:
-            score = 68
-        else:
-            score = 100
-            for f in cat_findings:
-                score -= SEVERITY_PENALTY.get(str(f.get("severity")), 8)
-            score = max(0, min(100, score))
-            sevs = {str(f.get("severity")) for f in cat_findings}
-            if "critical" in sevs:
-                score = min(score, 42)
-            elif "high" in sevs:
-                score = min(score, 58)
-            elif "medium" in sevs:
-                score = min(score, 78)
-
+        # 有发现必然是检测过的；无发现时看调用方声明的已检测集合
+        checked = bool(by_cat.get(name)) or checked_categories is None or name in checked_categories
+        if not checked:
+            categories.append(
+                {"name": name, "score": None, "weight": weight, "checked": False, "findings": []}
+            )
+            continue
+        score = 100
+        for f in cat_findings:
+            score -= SEVERITY_PENALTY.get(str(f.get("severity")), 8)
+        score = max(0, min(100, score))
+        sevs = {str(f.get("severity")) for f in cat_findings}
+        if "critical" in sevs:
+            score = min(score, 42)
+        elif "high" in sevs:
+            score = min(score, 58)
+        elif "medium" in sevs:
+            score = min(score, 78)
         categories.append(
             {
                 "name": name,
                 "score": int(round(score)),
                 "weight": weight,
+                "checked": True,
                 "findings": cat_findings,
             }
         )
@@ -443,12 +449,36 @@ def score_categories(findings: list[dict[str, Any]]) -> dict[str, Any]:
         weight_total += weight
 
     health = int(round(weighted_sum / weight_total)) if weight_total else 0
-    return {"health_score": health, "categories": categories}
+    return {"health_score": health, "categories": categories, "checked_weight": weight_total}
+
+
+def _checked_categories_from_raw(raw: dict[str, Any]) -> set[str]:
+    """根据原始结果里实际产出的数据判断哪些类别真正检测过。"""
+    explicit = raw.get("checked_categories")
+    if isinstance(explicit, (list, set, tuple)):
+        return {str(x) for x in explicit}
+    checked: set[str] = set()
+    if isinstance(raw.get("transport"), dict) and raw.get("transport"):
+        checked.add("Technical SEO")
+    if isinstance(raw.get("sitemap_probe"), dict) and (raw.get("sitemap_probe") or {}).get("checked"):
+        checked.add("Technical SEO")
+    crawl = _as_dict(raw.get("crawl"))
+    if crawl.get("pages"):
+        checked.update({"Content Quality", "On-Page SEO", "Schema / Structured Data", "Images"})
+    if isinstance(raw.get("page_checks"), dict) and raw.get("page_checks"):
+        checked.update({"On-Page SEO", "Images", "Performance (CWV)"})
+    if isinstance(raw.get("content_quality"), dict) and raw.get("content_quality"):
+        checked.add("Content Quality")
+    if isinstance(raw.get("agentic"), dict) and raw.get("agentic"):
+        checked.add("AI Search Readiness")
+    if isinstance(raw.get("lighthouse"), dict) and raw.get("lighthouse"):
+        checked.add("Performance (CWV)")
+    return checked
 
 
 def build_scored_result(raw: dict[str, Any]) -> dict[str, Any]:
     findings = extract_findings(raw)
-    scored = score_categories(findings)
+    scored = score_categories(findings, _checked_categories_from_raw(raw))
     top = sorted(
         [f for f in findings if f.get("severity") in ("critical", "high", "medium")],
         key=lambda x: {"critical": 0, "high": 1, "medium": 2}.get(str(x.get("severity")), 9),
@@ -463,6 +493,7 @@ def build_scored_result(raw: dict[str, Any]) -> dict[str, Any]:
         "top_findings": [t["title"] for t in top],
         "conclusion": conclusion,
         "limitations": raw.get("limitations") or [],
+        "checked_weight": scored.get("checked_weight"),
         "meta": {
             "url": raw.get("url"),
             "host": raw.get("host"),

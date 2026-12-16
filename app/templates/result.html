@@ -46,7 +46,7 @@
         {% for c in task.scores.categories or [] %}
           <div class="cat">
             <div class="n">{{ c.name|cn }}</div>
-            <div class="s">{{ c.score }}</div>
+            <div class="s">{% if c.score is none %}未检测{% else %}{{ c.score }}{% endif %}</div>
             <div class="w">权重 {{ c.weight }}</div>
           </div>
         {% endfor %}
@@ -100,7 +100,7 @@
   </div>
   <div class="table-wrap">
     <table class="data" id="issueTable">
-      <thead><tr><th>级别</th><th>类别</th><th>问题与证据</th><th>建议</th></tr></thead>
+      <thead><tr><th>级别</th><th>类别</th><th>问题与证据</th><th>建议</th><th>处理状态</th></tr></thead>
       <tbody>
       {% for f in issues %}
         {% set ev = f.evidence|evidence_cn %}
@@ -118,15 +118,39 @@
             {% if ev.raw %}<details class="ev-raw"><summary>检查证据原文</summary><div>{{ ev.raw }}</div></details>{% endif %}
           </td>
           <td class="wrap" style="white-space:normal;min-width:220px">{{ f.recommendation|recommendation_cn }}</td>
+          <td style="min-width:150px">
+            {% if f.verify_status == 'not_fixed' %}<span class="tag tag-red">未真修复</span>
+            {% elif f.mark_status == 'fixed' %}<span class="tag tag-green">已标记修复</span>
+            {% elif f.mark_status == 'ignored' %}<span class="tag tag-slate">已忽略</span>
+            {% else %}<span class="tag tag-amber">待处理</span>{% endif %}
+            <form method="post" action="/tasks/{{ task.id }}/findings/mark" style="margin-top:6px">
+              <input type="hidden" name="issue_key" value="{{ f.issue_key }}"/>
+              <input type="hidden" name="title" value="{{ f.title }}"/>
+              <input type="hidden" name="category" value="{{ f.category }}"/>
+              <select name="status" class="inp" onchange="this.form.submit()">
+                <option value="pending" {% if f.mark_status=='pending' %}selected{% endif %}>待处理</option>
+                <option value="fixed" {% if f.mark_status=='fixed' %}selected{% endif %}>已修复</option>
+                <option value="ignored" {% if f.mark_status=='ignored' %}selected{% endif %}>忽略</option>
+              </select>
+            </form>
+          </td>
         </tr>
       {% else %}
-        <tr><td colspan="4"><div class="empty">没有发现问题</div></td></tr>
+        <tr><td colspan="5"><div class="empty">没有发现问题</div></td></tr>
       {% endfor %}
-        <tr id="issueNone" hidden><td colspan="4"><div class="empty">当前筛选条件下没有问题</div></td></tr>
+        <tr id="issueNone" hidden><td colspan="5"><div class="empty">当前筛选条件下没有问题</div></td></tr>
       </tbody>
     </table>
   </div>
 </div>
+{% if task.confirmed_fixed %}
+<div class="card" style="margin-top:16px">
+  <div class="card-head"><h2 class="section-title">已确认修复</h2><span class="sub">此前标记已修复、本次检查未再出现</span></div>
+  <div class="card-pad"><ul class="plain">
+    {% for m in task.confirmed_fixed %}<li><span class="tag tag-green">已确认修复</span> {{ m.title|finding_title }}</li>{% endfor %}
+  </ul></div>
+</div>
+{% endif %}
 {% endblock %}
 
 {% block scripts %}

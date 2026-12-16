@@ -19,7 +19,8 @@ HeartbeatFn = Callable[[str], None]
 class AuditRunner:
     """按固定步骤调用 claude-seo 脚本，产出结构化检查结果。不修改 claude-seo 检出。"""
 
-    def __init__(self, settings: Settings, task_id: str, url: str, work_dir: Path, deadline_ts: float | None = None):
+    def __init__(self, settings: Settings, task_id: str, url: str, work_dir: Path, deadline_ts: float | None = None, mode: str = "full"):
+        self.mode = mode if mode in ("quick", "full") else "full"
         self.settings = settings
         self.task_id = task_id
         self.url = url
@@ -50,6 +51,10 @@ class AuditRunner:
     def _env(self) -> dict[str, str]:
         env = os.environ.copy()
         env["CLAUDE_SEO_LOCAL_TARGETS"] = self.local_targets
+        # 每任务独立临时目录，避免并发任务互相干扰
+        tmp_dir = self.work_dir / "tmp"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        env["TMPDIR"] = str(tmp_dir)
         # 不把 REPORT_LLM_KEY 传进子进程日志环境以外的地方；脚本本身不需要该 key
         env.pop("REPORT_LLM_KEY", None)
         return env
@@ -198,6 +203,15 @@ class AuditRunner:
             return None, None, str(exc)
 
     def run(self, heartbeat: HeartbeatFn) -> dict[str, Any]:
+        if self.mode == "quick":
+            return self._run_quick(heartbeat)
+        # 全量模式依赖 claude-seo 脚本；缺失时明确报错，不产出假结果
+        scripts = self.settings.claude_seo_root / "scripts"
+        if not (scripts / "render_page.py").exists():
+            raise RuntimeError(
+                "全量模式缺少 claude-seo 检查脚本（CLAUDE_SEO_ROOT 未正确配置或未检出），"
+                "请改用快速检查，或按 DEPLOY.md 配置外部组件后再跑全量"
+            )
         t0 = time.time()
         self._heartbeat = heartbeat
         self._check_deadline()
@@ -361,7 +375,7 @@ class AuditRunner:
 
         self._check_deadline()
         # 10) lighthouse
-        heartbeat("check")
+        heartbeat("lighthouse")
         lh = self._lighthouse(self.url, self.raw_dir / "lh-home-mobile.json", "mobile")
         self.artifacts["lighthouse_mobile"] = lh
         if not lh.get("ok"):
@@ -480,3 +494,217 @@ class AuditRunner:
         }
         (self.raw_dir / "sitemap-probe.json").write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
         return out
+
+
+    # ---------------- 快速检查模式 ----------------
+    def _safe_fetch(self, url: str, timeout: int = 20):
+        """带 SSRF 复检的抓取：每跳跳转都重新校验目标地址。"""
+        current = url
+        for _ in range(6):
+            check = validate_redirect_url(current, self.settings)
+            if not check.ok:
+                raise RuntimeError(f"地址校验未通过：{check.reason}")
+            resp = requests.get(
+                current,
+                timeout=self._remaining_timeout(timeout),
+                headers={"User-Agent": "AuroraSEOSite/0.1 (+internal audit; read-only)"},
+                allow_redirects=False,
+            )
+            if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("Location"):
+                current = urljoin(current, resp.headers["Location"])
+                continue
+            return resp, current
+        raise RuntimeError("跳转次数过多")
+
+    def _run_quick(self, heartbeat: HeartbeatFn) -> dict[str, Any]:
+        """快速检查：只查首页 + robots + sitemap + meta 等轻量项，
+        不依赖 claude-seo / Chrome / Lighthouse，目标 1 分钟内完成。"""
+        from bs4 import BeautifulSoup
+
+        t0 = time.time()
+        self._heartbeat = heartbeat
+        self._check_deadline()
+        heartbeat("fetch")
+        limitations = [
+            "快速检查：未做全站深爬，未跑 Lighthouse 性能测试，性能类别标记为未检测",
+            "无 GSC/GA4/CrUX/DataForSEO 等需授权的数据源",
+        ]
+        issues: list[dict[str, Any]] = []
+
+        def issue(iid: str, title: str, evidence: str, recommendation: str, severity: str = "medium"):
+            issues.append(
+                {"id": iid, "title": title, "evidence": evidence,
+                 "recommendation": recommendation, "severity": severity, "ok": False}
+            )
+
+        # 首页
+        resp, final_url = self._safe_fetch(self.url)
+        html_text = resp.text or ""
+        headers = {k.lower(): v for k, v in resp.headers.items()}
+        (self.raw_dir / "homepage.html").write_text(html_text, encoding="utf-8", errors="replace")
+        self.artifacts["homepage"] = {"ok": resp.status_code < 400, "status": resp.status_code, "final_url": final_url}
+        if resp.status_code >= 400:
+            issue("homepage-http-error", f"首页返回 HTTP {resp.status_code}", final_url,
+                  "修复首页状态码，确保返回 200", "high")
+
+        heartbeat("check")
+        soup = BeautifulSoup(html_text, "lxml")
+        title = (soup.title.string or "").strip() if soup.title else ""
+        if not title:
+            issue("missing-title", "缺少页面标题", "no <title>", "为首页添加唯一、描述性的 title", "high")
+        elif len(title) < 10:
+            issue("title-too-short", "页面标题过短", f"{len(title)} characters: {title}", "标题建议 15–60 字符并包含核心关键词")
+        elif len(title) > 60:
+            issue("title-too-long", "页面标题过长", f"{len(title)} characters: {title}", "标题建议控制在 60 字符以内")
+
+        desc_tag = soup.find("meta", attrs={"name": "description"})
+        desc = (desc_tag.get("content") or "").strip() if desc_tag else ""
+        if not desc:
+            issue("missing-meta-description", "缺少 meta description（页面描述）",
+                  'no <meta name="description">', "添加 120–160 字符的页面描述", "high")
+        elif len(desc) > 165:
+            issue("desc-too-long", "meta description 过长", f"长度 {len(desc)}", "压缩到约 120–160 字符")
+
+        h1s = [h.get_text(strip=True) for h in soup.find_all("h1") if h.get_text(strip=True)]
+        if not h1s:
+            issue("missing-h1", "缺少 H1 主标题", "no H1 element", "为首页添加一个带文字的 H1", "high")
+        elif len(h1s) > 1:
+            issue("multiple-h1", "存在多个 H1 主标题", "；".join(h1s[:3]), "首页只保留一个 H1")
+
+        if not soup.find("link", attrs={"rel": "canonical"}):
+            issue("missing-canonical", "缺少 canonical 规范链接", 'no <link rel="canonical">',
+                  "添加 canonical 指向规范地址")
+        if not soup.find("meta", attrs={"property": "og:title"}):
+            issue("missing-open-graph", "缺少 Open Graph 分享信息", "no og:title",
+                  "补充 og:title / og:description / og:image", "low")
+        if not soup.find("meta", attrs={"name": "viewport"}):
+            issue("missing-viewport", "缺少移动端 viewport 设置", "no viewport meta",
+                  "添加 width=device-width, initial-scale=1 的 viewport")
+        html_tag = soup.find("html")
+        if not (html_tag and html_tag.get("lang")):
+            issue("missing-lang", "页面未声明语言", "no lang attribute", "在 <html> 上声明 lang，如 zh-CN", "low")
+
+        robots_meta = soup.find("meta", attrs={"name": "robots"})
+        if robots_meta and "noindex" in (robots_meta.get("content") or "").lower():
+            issue("homepage-noindex", "首页 meta robots 带 noindex",
+                  robots_meta.get("content") or "", "确认是否有意禁止收录；无意则移除 noindex", "critical")
+        if "noindex" in headers.get("x-robots-tag", "").lower():
+            issue("homepage-x-robots-noindex", "首页响应头 X-Robots-Tag 带 noindex",
+                  headers.get("x-robots-tag", ""), "确认是否有意禁止收录；无意则移除该响应头", "critical")
+
+        imgs = soup.find_all("img")
+        missing_alt = [i for i in imgs if not (i.get("alt") or "").strip()]
+        if missing_alt:
+            issue("missing-alt", f"首页有 {len(missing_alt)} 张图片缺少 alt",
+                  f"{len(missing_alt)}/{len(imgs)} images missing alt", "为内容图补充有意义的 alt 文本", "low")
+
+        schema_types = []
+        for tag in soup.find_all("script", attrs={"type": "application/ld+json"}):
+            try:
+                data = json.loads(tag.string or "{}")
+                items = data.get("@graph") if isinstance(data, dict) else None
+                for item in items or [data]:
+                    if isinstance(item, dict) and item.get("@type"):
+                        schema_types.append(str(item["@type"]))
+            except Exception:
+                issue("schema-invalid", "结构化数据 JSON-LD 解析失败", "invalid JSON-LD",
+                      "修复 JSON-LD 语法", "medium")
+        if not schema_types:
+            issue("schema-missing", "首页未见结构化数据", "no JSON-LD",
+                  "在首页补充与业务匹配的 JSON-LD（Organization/WebSite 等）")
+
+        body_text = soup.get_text(" ", strip=True)
+        word_count = len(body_text.split()) + len([c for c in body_text if "\u4e00" <= c <= "\u9fff"]) // 2
+        if word_count < 80:
+            issue("thin-content", "页面正文内容偏薄", f"{word_count} words of visible body text",
+                  "补充独有、可索引的正文内容")
+
+        # robots.txt
+        robots_info: dict[str, Any] = {"ok": False}
+        try:
+            rresp, _ = self._safe_fetch(urljoin(self.url, "/robots.txt"), timeout=15)
+            robots_text = rresp.text or ""
+            (self.raw_dir / "robots.txt").write_text(robots_text, encoding="utf-8", errors="replace")
+            robots_info = {"ok": rresp.status_code == 200, "status": rresp.status_code, "bytes": len(robots_text)}
+            if rresp.status_code != 200:
+                issue("robots-missing", "robots.txt 不可访问", f"HTTP {rresp.status_code}",
+                      "提供可访问的 /robots.txt 并声明 Sitemap")
+            elif "sitemap:" not in robots_text.lower():
+                issue("robots-no-sitemap", "robots.txt 未声明 Sitemap", "no Sitemap line",
+                      "在 robots.txt 中添加 Sitemap: 完整地址", "low")
+            if "disallow: /" in robots_text.lower().replace(" ", " ").replace("disallow:/", "disallow: /"):
+                # 粗查全站禁止（精确判断交给全量模式）
+                for line in robots_text.splitlines():
+                    if line.strip().lower().replace(" ", "") == "disallow:/":
+                        issue("robots-disallow-all", "robots.txt 存在 Disallow: / 全站禁止抓取",
+                              line.strip(), "确认是否有意禁止全站抓取；无意则移除", "critical")
+                        break
+        except Exception as exc:  # noqa: BLE001
+            robots_info = {"ok": False, "error": str(exc)}
+            issue("robots-missing", "robots.txt 抓取失败", str(exc)[:300], "提供可访问的 /robots.txt")
+        self.artifacts["robots"] = robots_info
+
+        # sitemap
+        sitemap_info: dict[str, Any] = {"ok": False}
+        try:
+            sresp, _ = self._safe_fetch(urljoin(self.url, "/sitemap.xml"), timeout=15)
+            stext = sresp.text or ""
+            url_count = stext.count("<loc>")
+            sitemap_info = {"ok": sresp.status_code == 200 and url_count > 0,
+                            "status": sresp.status_code, "urls": url_count}
+            (self.raw_dir / "sitemap.xml").write_text(stext[:200000], encoding="utf-8", errors="replace")
+            if sresp.status_code != 200 or url_count == 0:
+                issue("sitemap-missing", "sitemap.xml 不可访问或为空",
+                      f"HTTP {sresp.status_code}, urls={url_count}",
+                      "提供可访问的 /sitemap.xml 并在 robots.txt 中声明")
+        except Exception as exc:  # noqa: BLE001
+            sitemap_info = {"ok": False, "error": str(exc)}
+            issue("sitemap-missing", "sitemap.xml 抓取失败", str(exc)[:300], "提供可访问的 /sitemap.xml")
+        self.artifacts["sitemap"] = sitemap_info
+
+        # llms.txt（AI 搜索就绪度轻量项）
+        llms_status = None
+        try:
+            lresp, _ = self._safe_fetch(urljoin(self.url, "/llms.txt"), timeout=10)
+            llms_status = lresp.status_code
+        except Exception:
+            llms_status = None
+
+        transport = {
+            "headers": {"hsts": {"present": "strict-transport-security" in headers,
+                                  "value": headers.get("strict-transport-security")}},
+            "redirects": {},
+            "findings": [],
+        }
+        page_checks = {"issues": issues, "title": title, "meta_description": desc, "h1": h1s}
+        agentic = {"checks": [
+            {"id": "llms-txt", "status": "pass" if llms_status == 200 else "info",
+             "evidence": {"status": llms_status}},
+        ]}
+        elapsed = round(time.time() - t0, 1)
+        result = {
+            "url": self.url,
+            "host": self.host,
+            "mode": "quick",
+            "elapsed_sec": elapsed,
+            "artifacts": self.artifacts,
+            "limitations": limitations,
+            "crawl": None,
+            "page_checks": page_checks,
+            "transport": transport,
+            "content_quality": None,
+            "agentic": agentic,
+            "lighthouse": None,
+            "sitemap": sitemap_info,
+            "sitemap_probe": None,
+            "checked_categories": [
+                "Technical SEO", "Content Quality", "On-Page SEO",
+                "Schema / Structured Data", "AI Search Readiness", "Images",
+            ],
+            "raw_dir": str(self.raw_dir),
+        }
+        (self.work_dir / "audit-raw-result.json").write_text(
+            json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        return result
+

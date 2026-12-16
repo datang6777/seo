@@ -11,7 +11,7 @@ from ..config import Settings
 from ..safety import local_targets_for
 
 # 当前评分规则版本。规则变化时递增；历史结果若版本不同，对比前先用当前规则重算。
-SCORING_VERSION = "2"
+SCORING_VERSION = "3"
 
 
 def issue_key(f: dict[str, Any]) -> str:
@@ -61,9 +61,12 @@ def compare_scored(current: dict[str, Any], baseline: dict[str, Any]) -> dict[st
     base_cats = {c["name"]: c for c in (baseline.get("categories") or [])}
     category_deltas = []
     for name in sorted(set(cur_cats) | set(base_cats)):
-        c = int((cur_cats.get(name) or {}).get("score") or 0)
-        b = int((base_cats.get(name) or {}).get("score") or 0)
-        category_deltas.append({"name": name, "baseline": b, "current": c, "delta": c - b})
+        c_raw = (cur_cats.get(name) or {}).get("score")
+        b_raw = (base_cats.get(name) or {}).get("score")
+        c = int(c_raw) if c_raw is not None else None
+        b = int(b_raw) if b_raw is not None else None
+        delta = (c - b) if (c is not None and b is not None) else None
+        category_deltas.append({"name": name, "baseline": b, "current": c, "delta": delta})
 
     def keyset(scored: dict[str, Any]) -> dict[str, dict[str, Any]]:
         out: dict[str, dict[str, Any]] = {}

@@ -76,6 +76,30 @@ def connect(settings: Optional[Settings] = None) -> sqlite3.Connection:
     return conn
 
 
+EXTRA_SCHEMA = """
+CREATE TABLE IF NOT EXISTS finding_marks (
+  id TEXT PRIMARY KEY,
+  site_key TEXT NOT NULL,
+  issue_key TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  verify_status TEXT NOT NULL DEFAULT '',
+  marked_by TEXT,
+  last_task_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(site_key, issue_key)
+);
+CREATE TABLE IF NOT EXISTS login_failures (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL,
+  ip TEXT NOT NULL DEFAULT '',
+  failed_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_login_failures ON login_failures(username, ip, failed_at);
+"""
+
 AUTH_SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
@@ -107,6 +131,12 @@ def init_db(settings: Optional[Settings] = None) -> None:
             conn.execute("ALTER TABLE tasks ADD COLUMN owner_user_id TEXT")
         if "owner_user_id" not in _columns(conn, "sites"):
             conn.execute("ALTER TABLE sites ADD COLUMN owner_user_id TEXT")
+        # 快速/全量模式；旧任务默认 full
+        if "mode" not in _columns(conn, "tasks"):
+            conn.execute("ALTER TABLE tasks ADD COLUMN mode TEXT NOT NULL DEFAULT 'full'")
+        if "cached_from_task_id" not in _columns(conn, "tasks"):
+            conn.execute("ALTER TABLE tasks ADD COLUMN cached_from_task_id TEXT")
+        conn.executescript(EXTRA_SCHEMA)
         conn.commit()
 
 
@@ -237,7 +267,22 @@ def begin_immediate(conn: sqlite3.Connection) -> None:
     conn.execute("BEGIN IMMEDIATE")
 
 
-def find_active_task_for_host(conn: sqlite3.Connection, normalized_host: str) -> Optional[dict[str, Any]]:
+def find_active_task_for_host(
+    conn: sqlite3.Connection, normalized_host: str, mode: Optional[str] = None
+) -> Optional[dict[str, Any]]:
+    if mode:
+        return row_to_dict(
+            conn.execute(
+                """
+                SELECT * FROM tasks
+                WHERE normalized_host = ? AND status IN ('queued', 'running')
+                  AND COALESCE(mode, 'full') = ?
+                ORDER BY CASE source WHEN 'manual' THEN 0 ELSE 1 END, created_at
+                LIMIT 1
+                """,
+                (normalized_host, mode),
+            ).fetchone()
+        )
     return row_to_dict(
         conn.execute(
             """
@@ -247,6 +292,28 @@ def find_active_task_for_host(conn: sqlite3.Connection, normalized_host: str) ->
             LIMIT 1
             """,
             (normalized_host,),
+        ).fetchone()
+    )
+
+
+def find_recent_completed(
+    conn: sqlite3.Connection, url: str, mode: str, within_hours: float
+) -> Optional[dict[str, Any]]:
+    """结果缓存：找时间窗内同网址+同模式的最近完成任务。"""
+    if within_hours <= 0:
+        return None
+    from datetime import timedelta
+
+    cutoff = (datetime.now().astimezone() - timedelta(hours=within_hours)).isoformat(timespec="seconds")
+    return row_to_dict(
+        conn.execute(
+            """
+            SELECT * FROM tasks
+            WHERE url = ? AND COALESCE(mode, 'full') = ? AND status = 'completed'
+              AND finished_at >= ?
+            ORDER BY finished_at DESC LIMIT 1
+            """,
+            (url, mode, cutoff),
         ).fetchone()
     )
 
@@ -264,16 +331,18 @@ def create_task(
     source: str,
     site_id: Optional[str] = None,
     owner_user_id: Optional[str] = None,
+    mode: str = "full",
 ) -> dict[str, Any]:
     tid = new_id("task")
     ts = now_iso()
     priority = 10 if source == "manual" else 100
+    mode = mode if mode in ("quick", "full") else "full"
     conn.execute(
         """
-        INSERT INTO tasks(id, site_id, url, normalized_host, source, status, stage, priority, created_at, owner_user_id)
-        VALUES (?, ?, ?, ?, ?, 'queued', 'queued', ?, ?, ?)
+        INSERT INTO tasks(id, site_id, url, normalized_host, source, status, stage, priority, created_at, owner_user_id, mode)
+        VALUES (?, ?, ?, ?, ?, 'queued', 'queued', ?, ?, ?, ?)
         """,
-        (tid, site_id, url, normalized_host, source, priority, ts, owner_user_id),
+        (tid, site_id, url, normalized_host, source, priority, ts, owner_user_id, mode),
     )
     task = get_task(conn, tid)
     assert task
@@ -324,15 +393,16 @@ def queue_position(conn: sqlite3.Connection, task_id: str) -> int:
     return int(row["c"]) if row else 0
 
 
-def claim_next_task(conn: sqlite3.Connection) -> Optional[dict[str, Any]]:
+def claim_next_task(conn: sqlite3.Connection, max_running: int = 1) -> Optional[dict[str, Any]]:
     """Atomically claim one queued task.
 
-    全局并发为 1：只要已有任务处于执行中（无论由哪个执行进程领取），就不领取新任务。
+    全局并发上限 max_running：执行中任务数达到上限时不再领取。
     """
+    max_running = max(1, int(max_running or 1))
     conn.execute("BEGIN IMMEDIATE")
     try:
         running = conn.execute("SELECT COUNT(*) AS c FROM tasks WHERE status = 'running'").fetchone()
-        if running and int(running["c"]) > 0:
+        if running and int(running["c"]) >= max_running:
             conn.execute("COMMIT")
             return None
         row = conn.execute(
@@ -496,4 +566,99 @@ def latest_completed_for_site(conn: sqlite3.Connection, site_id: str, before_tas
             """,
             (site_id,),
         ).fetchone()
+    )
+
+
+# ---- 问题闭环标记 ----
+
+MARK_STATUSES = ("pending", "fixed", "ignored")
+
+
+def site_key_for_task(task: dict[str, Any]) -> str:
+    return task.get("site_id") or task.get("normalized_host") or ""
+
+
+def upsert_finding_mark(
+    conn: sqlite3.Connection,
+    *,
+    site_key: str,
+    issue_key: str,
+    title: str,
+    category: str,
+    status: str,
+    marked_by: Optional[str],
+    last_task_id: Optional[str],
+) -> dict[str, Any]:
+    if status not in MARK_STATUSES:
+        status = "pending"
+    ts = now_iso()
+    conn.execute(
+        """
+        INSERT INTO finding_marks(id, site_key, issue_key, title, category, status, verify_status,
+          marked_by, last_task_id, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)
+        ON CONFLICT(site_key, issue_key) DO UPDATE SET
+          title=excluded.title, category=excluded.category, status=excluded.status,
+          verify_status='', marked_by=excluded.marked_by,
+          last_task_id=excluded.last_task_id, updated_at=excluded.updated_at
+        """,
+        (new_id("mark"), site_key, issue_key, title, category, status, marked_by, last_task_id, ts, ts),
+    )
+    return row_to_dict(
+        conn.execute(
+            "SELECT * FROM finding_marks WHERE site_key = ? AND issue_key = ?", (site_key, issue_key)
+        ).fetchone()
+    )  # type: ignore
+
+
+def list_finding_marks(conn: sqlite3.Connection, site_key: str) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT * FROM finding_marks WHERE site_key = ? ORDER BY updated_at DESC", (site_key,)
+    ).fetchall()
+    return [row_to_dict(r) for r in rows]  # type: ignore
+
+
+def update_mark_verify(
+    conn: sqlite3.Connection, site_key: str, present_issue_keys: set[str], task_id: str
+) -> None:
+    """新审计完成后核对已标记修复的问题：仍出现=未真修复，已消失=已确认修复。"""
+    for mark in list_finding_marks(conn, site_key):
+        if mark.get("status") != "fixed":
+            continue
+        verify = "not_fixed" if mark["issue_key"] in present_issue_keys else "confirmed_fixed"
+        conn.execute(
+            "UPDATE finding_marks SET verify_status = ?, last_task_id = ?, updated_at = ? WHERE id = ?",
+            (verify, task_id, now_iso(), mark["id"]),
+        )
+
+
+# ---- 登录失败限速 ----
+
+def record_login_failure(conn: sqlite3.Connection, username: str, ip: str) -> None:
+    conn.execute(
+        "INSERT INTO login_failures(username, ip, failed_at) VALUES (?, ?, ?)",
+        (username, ip or "", now_iso()),
+    )
+
+
+def login_failure_count(
+    conn: sqlite3.Connection, username: str, ip: str, window_minutes: int
+) -> int:
+    from datetime import timedelta
+
+    cutoff = (datetime.now().astimezone() - timedelta(minutes=max(1, window_minutes))).isoformat(timespec="seconds")
+    row = conn.execute(
+        """
+        SELECT COUNT(*) AS c FROM login_failures
+        WHERE failed_at >= ? AND (username = ? OR (ip != '' AND ip = ?))
+        """,
+        (cutoff, username, ip or ""),
+    ).fetchone()
+    return int(row["c"]) if row else 0
+
+
+def clear_login_failures(conn: sqlite3.Connection, username: str, ip: str) -> None:
+    conn.execute(
+        "DELETE FROM login_failures WHERE username = ? OR (ip != '' AND ip = ?)",
+        (username, ip or ""),
     )

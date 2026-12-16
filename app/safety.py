@@ -46,13 +46,59 @@ class SafetyResult:
     uses_fake_ip_dns: bool = False
 
 
-def _load_url_safety(settings: Settings):
-    scripts = str(settings.claude_seo_root / "scripts")
-    if scripts not in sys.path:
-        sys.path.insert(0, scripts)
-    import url_safety  # type: ignore
+class _BuiltinUrlSafety:
+    """claude-seo 的 url_safety 不存在时的内置兜底实现，校验口径一致：
+    只允许解析到公网 IP 的 http(s) 地址。"""
 
-    return url_safety
+    class URLSafetyError(Exception):
+        pass
+
+    @staticmethod
+    def is_safe_ip(ip_str: str) -> bool:
+        try:
+            ip = ipaddress.ip_address(ip_str)
+        except ValueError:
+            return False
+        return bool(ip.is_global) and not ip.is_multicast
+
+    @classmethod
+    def validate_url_strict(cls, url: str):
+        parsed = urlparse(url)
+        host = parsed.hostname or ""
+        try:
+            ipaddress.ip_address(host)
+            if not cls.is_safe_ip(host):
+                raise cls.URLSafetyError(f"不允许访问内网或保留地址：{host}")
+            return url, host
+        except ValueError:
+            pass
+        try:
+            infos = socket.getaddrinfo(
+                host, 443 if parsed.scheme == "https" else 80, type=socket.SOCK_STREAM
+            )
+        except socket.gaierror as exc:
+            raise cls.URLSafetyError(f"无法解析域名：{host}") from exc
+        ips = sorted({i[4][0] for i in infos})
+        if not ips:
+            raise cls.URLSafetyError(f"无法解析域名：{host}")
+        for ip in ips:
+            if not cls.is_safe_ip(ip):
+                raise cls.URLSafetyError(f"域名解析到非公网地址：{ip}")
+        return url, ips[0]
+
+
+def _load_url_safety(settings: Settings):
+    scripts = settings.claude_seo_root / "scripts"
+    if (scripts / "url_safety.py").exists():
+        if str(scripts) not in sys.path:
+            sys.path.insert(0, str(scripts))
+        try:
+            import url_safety  # type: ignore
+
+            return url_safety
+        except Exception:
+            pass
+    return _BuiltinUrlSafety
 
 
 def _is_fake_ip(ip_str: str) -> bool:

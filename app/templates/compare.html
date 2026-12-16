@@ -35,7 +35,7 @@
         <thead><tr><th>类别</th><th>基线</th><th>本次</th><th>变化</th></tr></thead>
         <tbody>
         {% for c in task.compare.category_deltas %}
-          <tr><td>{{ c.name|cn }}</td><td>{{ c.baseline }}</td><td>{{ c.current }}</td><td>{{ c.delta }}</td></tr>
+          <tr><td>{{ c.name|cn }}</td><td>{{ c.baseline if c.baseline is not none else "未检测" }}</td><td>{{ c.current if c.current is not none else "未检测" }}</td><td>{{ c.delta if c.delta is not none else "—" }}</td></tr>
         {% endfor %}
         </tbody>
       </table>

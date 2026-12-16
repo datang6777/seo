@@ -92,9 +92,10 @@ def build_markdown_report(task_id: str, scored: dict[str, Any], generated_at: st
         ]
     )
     for cat in scored.get("categories") or []:
-        lines.append(f"| {cat['name']} | {cat['score']} | {cat['weight']} |")
+        score_txt = "未检测" if cat.get("score") is None else str(cat["score"])
+        lines.append(f"| {cat['name']} | {score_txt} | {cat['weight']} |")
     lines.append("")
-    lines.append(f"健康分 = 各类得分按权重加权平均后四舍五入 = **{health}**。")
+    lines.append(f"健康分 = 已检测类别按权重加权平均后四舍五入（未检测类别不计入） = **{health}**。")
     lines.append("")
 
     lines.extend(["## 4. 发现列表（按严重程度）", ""])
@@ -122,7 +123,8 @@ def build_markdown_report(task_id: str, scored: dict[str, Any], generated_at: st
     lines.extend(["## 5. 按类别查看", ""])
     for cat in scored.get("categories") or []:
         findings = cat.get("findings") or []
-        lines.append(f"### {cat['name']}（{cat['score']} / 权重 {cat['weight']}）")
+        score_txt = "未检测" if cat.get("score") is None else str(cat["score"])
+        lines.append(f"### {cat['name']}（{score_txt} / 权重 {cat['weight']}）")
         lines.append("")
         if not findings:
             lines.append("无非提示级发现。")

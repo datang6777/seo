@@ -4,7 +4,7 @@
   <div>
     <div class="eyebrow">NEW CHECK</div>
     <h1>开始检查</h1>
-    <p>提交一次 SEO 检查。同一时间只执行一个任务，其余进入排队。</p>
+    <p>提交一次 SEO 检查。快速检查约 1 分钟出结果；全量审计更全面，约 10–15 分钟。</p>
   </div>
 </div>
 {% if not user %}
@@ -20,6 +20,17 @@
         <div>
           <input id="url" name="url" placeholder="https://example.com/" value="{{ form_url or ''}}" required/>
           <div class="hint">仅支持公开的 http/https 网址，本机、内网和云主机元数据地址会被拒绝。</div>
+        </div>
+      </div>
+      <div class="form-item">
+        <label for="mode">检查模式</label>
+        <div>
+          <select id="mode" name="mode">
+            <option value="quick">快速检查（首页+robots+sitemap+meta，约1分钟）</option>
+            <option value="full" selected>全量审计（深爬+Lighthouse，约10–15分钟）</option>
+          </select>
+          <div class="hint">同一网址同模式 6 小时内已有完成结果时会直接复用；勾选下方可强制重新检查。</div>
+          <label style="display:block;margin-top:6px"><input type="checkbox" name="force_refresh" value="1"/> 强制重新检查（不复用缓存结果）</label>
         </div>
       </div>
       <div class="form-item">
@@ -46,7 +57,7 @@
   <div class="card-pad">
     <ul class="plain">
       <li>只读检查，不登录目标站，不提交表单，不提交 IndexNow。</li>
-      <li>一次检查大约需要 10–15 分钟，可以离开页面，稍后从「历史」查看结果。</li>
+      <li>快速检查约 1 分钟；全量审计约 10–15 分钟。可以离开页面，稍后从「历史」查看结果。</li>
       <li>同一站点已有未完成任务时不会重复执行。</li>
       <li>完成后提供网页报告、PDF 和行动计划。</li>
     </ul>

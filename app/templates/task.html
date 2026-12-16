@@ -31,6 +31,7 @@
 </div>
 
 {% if dedup %}<div class="alert alert-info">同一站点已有未完成的任务，已为你打开该任务。</div>{% endif %}
+{% if cached %}<div class="alert alert-info">这是 6 小时内同网址同模式的已完成结果（结果缓存）。如需重新检查，请在开始检查页勾选「强制重新检查」。</div>{% endif %}
 {% if task.status=='failed' %}<div class="alert alert-error">任务失败{% if task.error_message %}：{{ task.error_message }}{% endif %}</div>{% endif %}
 
 <div class="steps">
@@ -52,8 +53,9 @@
         <div class="desc">
           <div class="cell full"><div class="k">检查网址</div><div class="v"><a href="{{ task.url }}" target="_blank" rel="noopener noreferrer">{{ task.url }}</a></div></div>
           <div class="cell"><div class="k">任务来源</div><div class="v">{{ task.source|cn }}</div></div>
+          <div class="cell"><div class="k">检查模式</div><div class="v">{{ (task.mode or 'full')|cn }}</div></div>
           <div class="cell"><div class="k">当前状态</div><div class="v">{{ status_tag(task) }}</div></div>
-          <div class="cell"><div class="k">当前阶段</div><div class="v">{{ task.stage|cn }}</div></div>
+          <div class="cell"><div class="k">当前阶段</div><div class="v" id="stageText">{{ task.stage|cn }}</div></div>
           <div class="cell"><div class="k">归属站点</div><div class="v">{{ ((task.project_code or '') ~ ' ' ~ (task.site_name or ''))|trim or '临时检查' }}</div></div>
           <div class="cell"><div class="k">提交时间</div><div class="v">{{ task.created_at|fmt_time }}</div></div>
           <div class="cell"><div class="k">开始时间</div><div class="v">{{ task.started_at|fmt_time }}</div></div>
@@ -107,13 +109,13 @@
             <span class="node"></span>
             <div class="t-title">正在{{ task.stage|cn }}</div>
             <div class="t-time">最近进度更新：{{ task.heartbeat_at|fmt_time }}</div>
-            <div class="t-desc">页面每 5 秒自动刷新</div>
+            <div class="t-desc">进度实时推送，断开时自动刷新兜底</div>
           </li>
           {% elif task.status=='queued' %}
           <li class="wait">
             <span class="node"></span>
             <div class="t-title">排队中</div>
-            <div class="t-desc">前面还有 {{ task.queue_ahead }} 个任务，页面每 5 秒自动刷新</div>
+            <div class="t-desc">前面还有 {{ task.queue_ahead }} 个任务，进度实时推送，断开时自动刷新兜底</div>
           </li>
           {% endif %}
           {% if task.status=='completed' %}
@@ -137,6 +139,24 @@
   </div>
 </div>
 {% if task.status not in ['completed','failed'] %}
-<script>setTimeout(function(){ location.reload(); }, 5000);</script>
+<script>
+(function(){
+  var stageCn = {queued:'排队中', fetch:'抓取', check:'检查', lighthouse:'性能测试', scoring:'评分', report:'生成报告', completed:'已完成', failed:'失败'};
+  var fallback = setTimeout(function(){ location.reload(); }, 15000);
+  if (!window.EventSource) { setTimeout(function(){ location.reload(); }, 5000); return; }
+  var es = new EventSource('/api/tasks/{{ task.id }}/events');
+  es.addEventListener('progress', function(ev){
+    clearTimeout(fallback);
+    fallback = setTimeout(function(){ location.reload(); }, 15000);
+    try {
+      var d = JSON.parse(ev.data);
+      var el = document.getElementById('stageText');
+      if (el && d.stage) el.textContent = stageCn[d.stage] || d.stage;
+      if (d.status === 'completed' || d.status === 'failed') { es.close(); location.reload(); }
+    } catch(e) {}
+  });
+  es.onerror = function(){ es.close(); setTimeout(function(){ location.reload(); }, 5000); };
+})();
+</script>
 {% endif %}
 {% endblock %}

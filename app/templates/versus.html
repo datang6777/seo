@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <div class="eyebrow">VERSUS</div>
+    <h1>竞品对比</h1>
+    <p>选择两个已完成的检查任务，并排对比健康分、分类分与问题差异。</p>
+  </div>
+</div>
+<div class="card form-card">
+  <div class="card-head"><h2>选择对比任务</h2></div>
+  <form method="get" action="/versus">
+    <div class="form-body">
+      <div class="form-item">
+        <label for="a">任务 A（我方）</label>
+        <div><select id="a" name="a" required>
+          <option value="">请选择已完成任务</option>
+          {% for t in completed %}
+          <option value="{{ t.id }}" {% if sel_a == t.id %}selected{% endif %}>{{ t.url }} · {{ (t.mode or 'full')|cn }} · 健康分 {{ t.health_score }} · {{ t.finished_at|fmt_time }}</option>
+          {% endfor %}
+        </select></div>
+      </div>
+      <div class="form-item">
+        <label for="b">任务 B（竞品）</label>
+        <div><select id="b" name="b" required>
+          <option value="">请选择已完成任务</option>
+          {% for t in completed %}
+          <option value="{{ t.id }}" {% if sel_b == t.id %}selected{% endif %}>{{ t.url }} · {{ (t.mode or 'full')|cn }} · 健康分 {{ t.health_score }} · {{ t.finished_at|fmt_time }}</option>
+          {% endfor %}
+        </select></div>
+      </div>
+    </div>
+    <div class="form-foot"><button class="btn btn-primary" type="submit">开始对比</button></div>
+  </form>
+</div>
+
+{% if task_a and task_b and comparison %}
+<div class="card" style="margin-top:16px">
+  <div class="card-head"><h2 class="section-title">健康分对比</h2></div>
+  <div class="card-pad">
+    <p style="font-size:18px;margin:0 0 8px">
+      A <strong>{{ task_a.health_score }}</strong>（{{ task_a.url }}）
+      vs B <strong>{{ task_b.health_score }}</strong>（{{ task_b.url }}）
+      <span>差值 {% if comparison.health_delta > 0 %}+{% endif %}{{ comparison.health_delta }}</span>
+    </p>
+    <div class="table-wrap"><table class="data">
+      <thead><tr><th>类别</th><th>B（竞品）</th><th>A（我方）</th><th>差值</th></tr></thead>
+      <tbody>
+      {% for c in comparison.category_deltas %}
+        <tr><td>{{ c.name|cn }}</td>
+        <td>{{ c.baseline if c.baseline is not none else "未检测" }}</td>
+        <td>{{ c.current if c.current is not none else "未检测" }}</td>
+        <td>{{ c.delta if c.delta is not none else "—" }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </div>
+</div>
+<div class="grid-2" style="margin-top:16px;grid-template-columns:1fr 1fr">
+  <div class="card"><div class="card-head"><h2 class="section-title">A 独有的问题</h2></div><div class="card-pad"><ul class="plain">{% for f in comparison.new_issues %}<li>[{{ f.severity|cn }}] {{ f.title|finding_title }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul></div></div>
+  <div class="card" style="margin-top:0"><div class="card-head"><h2 class="section-title">B 独有的问题</h2></div><div class="card-pad"><ul class="plain">{% for f in comparison.resolved_issues %}<li>[{{ f.severity|cn }}] {{ f.title|finding_title }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul></div></div>
+  <div class="card"><div class="card-head"><h2 class="section-title">双方共有的问题</h2></div><div class="card-pad"><ul class="plain">{% for f in comparison.lingering_issues %}<li>[{{ f.severity|cn }}] {{ f.title|finding_title }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul></div></div>
+  <div class="card" style="margin-top:0"><div class="card-head"><h2 class="section-title">A 比 B 更严重的问题</h2></div><div class="card-pad"><ul class="plain">{% for w in comparison.worsened_issues or [] %}<li>{{ w.current.title|finding_title }}：B {{ w.baseline.severity|cn }} → A {{ w.current.severity|cn }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul></div></div>
+</div>
+{% elif sel_a or sel_b %}
+<div class="alert alert-info" style="margin-top:16px">请选择两个不同的已完成任务再对比。</div>
+{% endif %}
+{% endblock %}
