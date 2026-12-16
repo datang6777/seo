@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h1>极光效能部SEO优化站</h1>
+  <p class="muted">输入公开网址，排队做一次 SEO 检查。大约 10–15 分钟，可离开后从历史回来看结果。一次只执行一个审计。</p>
+  <form method="post" action="/audits">
+    <label>网址（http/https）</label>
+    <input name="url" placeholder="https://example.com/" required/>
+    <label>归属站点（可选）</label>
+    <select name="site_id">
+      <option value="">临时检查（不登记）</option>
+      {% for s in sites %}
+      <option value="{{ s.id }}">{{ s.project_code }} {{ s.name }} — {{ s.url }}</option>
+      {% endfor %}
+    </select>
+    <div class="row" style="margin-top:12px">
+      <button type="submit">开始审计</button>
+      <a class="btn secondary" href="/sites">管理站点</a>
+    </div>
+  </form>
+</div>
+<div class="card">
+  <h2>说明</h2>
+  <ul class="muted">
+    <li>只读检查，不登录目标站，不提交表单，不提交 IndexNow。</li>
+    <li>只允许公开 http/https，拒绝本机、内网和云主机元数据地址。</li>
+    <li>写报告 key 未配置时仍会出模板报告（网页 / PDF / 行动计划）。</li>
+  </ul>
+</div>
+{% endblock %}

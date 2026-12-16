@@ -1,0 +1,457 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator, Optional
+
+from .config import Settings, get_settings
+
+_local = threading.local()
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS sites (
+  id TEXT PRIMARY KEY,
+  project_code TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL,
+  url TEXT NOT NULL,
+  environment TEXT NOT NULL DEFAULT '正式',
+  monitor_enabled INTEGER NOT NULL DEFAULT 0,
+  monitor_interval_hours INTEGER NOT NULL DEFAULT 168,
+  next_run_at TEXT,
+  baseline_task_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tasks (
+  id TEXT PRIMARY KEY,
+  site_id TEXT,
+  url TEXT NOT NULL,
+  normalized_host TEXT NOT NULL,
+  source TEXT NOT NULL,
+  status TEXT NOT NULL,
+  stage TEXT NOT NULL DEFAULT 'queued',
+  priority INTEGER NOT NULL DEFAULT 100,
+  error_message TEXT,
+  health_score INTEGER,
+  scores_json TEXT,
+  findings_json TEXT,
+  meta_json TEXT,
+  compare_json TEXT,
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT,
+  heartbeat_at TEXT,
+  FOREIGN KEY(site_id) REFERENCES sites(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_tasks_status_priority ON tasks(status, priority, created_at);
+CREATE INDEX IF NOT EXISTS idx_tasks_host_status ON tasks(normalized_host, status);
+CREATE INDEX IF NOT EXISTS idx_sites_next_run ON sites(monitor_enabled, next_run_at);
+"""
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:12]}"
+
+
+def connect(settings: Optional[Settings] = None) -> sqlite3.Connection:
+    settings = settings or get_settings()
+    settings.ensure_dirs()
+    conn = sqlite3.connect(str(settings.db_path), timeout=30, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=30000")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+def init_db(settings: Optional[Settings] = None) -> None:
+    settings = settings or get_settings()
+    with connect(settings) as conn:
+        conn.executescript(SCHEMA)
+        conn.commit()
+
+
+@contextmanager
+def db_session(settings: Optional[Settings] = None) -> Iterator[sqlite3.Connection]:
+    conn = connect(settings)
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def row_to_dict(row: Optional[sqlite3.Row]) -> Optional[dict[str, Any]]:
+    if row is None:
+        return None
+    return {k: row[k] for k in row.keys()}
+
+
+def loads_json(value: Optional[str], default: Any = None) -> Any:
+    if not value:
+        return default
+    return json.loads(value)
+
+
+def dumps_json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+# ---- sites ----
+
+def list_sites(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        """
+        SELECT s.*,
+          (SELECT health_score FROM tasks t
+           WHERE t.site_id = s.id AND t.status = 'completed'
+           ORDER BY t.finished_at DESC LIMIT 1) AS last_health_score,
+          (SELECT finished_at FROM tasks t
+           WHERE t.site_id = s.id AND t.status = 'completed'
+           ORDER BY t.finished_at DESC LIMIT 1) AS last_finished_at
+        FROM sites s
+        ORDER BY s.updated_at DESC
+        """
+    ).fetchall()
+    return [row_to_dict(r) for r in rows]  # type: ignore
+
+
+def get_site(conn: sqlite3.Connection, site_id: str) -> Optional[dict[str, Any]]:
+    return row_to_dict(conn.execute("SELECT * FROM sites WHERE id = ?", (site_id,)).fetchone())
+
+
+def get_site_by_url(conn: sqlite3.Connection, url: str) -> Optional[dict[str, Any]]:
+    return row_to_dict(conn.execute("SELECT * FROM sites WHERE url = ?", (url,)).fetchone())
+
+
+def upsert_site(
+    conn: sqlite3.Connection,
+    *,
+    project_code: str,
+    name: str,
+    url: str,
+    environment: str,
+    monitor_enabled: bool,
+    monitor_interval_hours: int,
+    site_id: Optional[str] = None,
+) -> dict[str, Any]:
+    ts = now_iso()
+    if site_id:
+        conn.execute(
+            """
+            UPDATE sites SET project_code=?, name=?, url=?, environment=?,
+              monitor_enabled=?, monitor_interval_hours=?, updated_at=?
+            WHERE id=?
+            """,
+            (
+                project_code,
+                name,
+                url,
+                environment,
+                1 if monitor_enabled else 0,
+                monitor_interval_hours,
+                ts,
+                site_id,
+            ),
+        )
+        site = get_site(conn, site_id)
+        assert site
+        return site
+    sid = new_id("site")
+    next_run = ts if monitor_enabled else None
+    conn.execute(
+        """
+        INSERT INTO sites(id, project_code, name, url, environment, monitor_enabled,
+          monitor_interval_hours, next_run_at, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            sid,
+            project_code,
+            name,
+            url,
+            environment,
+            1 if monitor_enabled else 0,
+            monitor_interval_hours,
+            next_run,
+            ts,
+            ts,
+        ),
+    )
+    site = get_site(conn, sid)
+    assert site
+    return site
+
+
+# ---- tasks ----
+
+ACTIVE_STATUSES = ("queued", "running")
+
+
+def find_active_task_for_host(conn: sqlite3.Connection, normalized_host: str) -> Optional[dict[str, Any]]:
+    return row_to_dict(
+        conn.execute(
+            """
+            SELECT * FROM tasks
+            WHERE normalized_host = ? AND status IN ('queued', 'running')
+            ORDER BY CASE source WHEN 'manual' THEN 0 ELSE 1 END, created_at
+            LIMIT 1
+            """,
+            (normalized_host,),
+        ).fetchone()
+    )
+
+
+def count_queued(conn: sqlite3.Connection) -> int:
+    row = conn.execute("SELECT COUNT(*) AS c FROM tasks WHERE status = 'queued'").fetchone()
+    return int(row["c"]) if row else 0
+
+
+def create_task(
+    conn: sqlite3.Connection,
+    *,
+    url: str,
+    normalized_host: str,
+    source: str,
+    site_id: Optional[str] = None,
+) -> dict[str, Any]:
+    tid = new_id("task")
+    ts = now_iso()
+    priority = 10 if source == "manual" else 100
+    conn.execute(
+        """
+        INSERT INTO tasks(id, site_id, url, normalized_host, source, status, stage, priority, created_at)
+        VALUES (?, ?, ?, ?, ?, 'queued', 'queued', ?, ?)
+        """,
+        (tid, site_id, url, normalized_host, source, priority, ts),
+    )
+    task = get_task(conn, tid)
+    assert task
+    return task
+
+
+def get_task(conn: sqlite3.Connection, task_id: str) -> Optional[dict[str, Any]]:
+    return row_to_dict(conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone())
+
+
+def list_tasks(conn: sqlite3.Connection, limit: int = 100) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        """
+        SELECT t.*, s.name AS site_name, s.project_code
+        FROM tasks t
+        LEFT JOIN sites s ON s.id = t.site_id
+        ORDER BY t.created_at DESC
+        LIMIT ?
+        """,
+        (limit,),
+    ).fetchall()
+    return [row_to_dict(r) for r in rows]  # type: ignore
+
+
+def queue_position(conn: sqlite3.Connection, task_id: str) -> int:
+    task = get_task(conn, task_id)
+    if not task or task["status"] != "queued":
+        return 0
+    row = conn.execute(
+        """
+        SELECT COUNT(*) AS c FROM tasks
+        WHERE status = 'queued'
+          AND (
+            priority < ?
+            OR (priority = ? AND created_at < ?)
+            OR (priority = ? AND created_at = ? AND id < ?)
+          )
+        """,
+        (
+            task["priority"],
+            task["priority"],
+            task["created_at"],
+            task["priority"],
+            task["created_at"],
+            task["id"],
+        ),
+    ).fetchone()
+    return int(row["c"]) if row else 0
+
+
+def claim_next_task(conn: sqlite3.Connection) -> Optional[dict[str, Any]]:
+    """Atomically claim one queued task. Caller must be in a transaction."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        row = conn.execute(
+            """
+            SELECT id FROM tasks
+            WHERE status = 'queued'
+            ORDER BY priority ASC, created_at ASC
+            LIMIT 1
+            """
+        ).fetchone()
+        if not row:
+            conn.execute("COMMIT")
+            return None
+        tid = row["id"]
+        ts = now_iso()
+        cur = conn.execute(
+            """
+            UPDATE tasks
+            SET status = 'running', stage = 'fetch', started_at = ?, heartbeat_at = ?
+            WHERE id = ? AND status = 'queued'
+            """,
+            (ts, ts, tid),
+        )
+        if cur.rowcount != 1:
+            conn.execute("COMMIT")
+            return None
+        conn.execute("COMMIT")
+        return get_task(conn, tid)
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def touch_heartbeat(conn: sqlite3.Connection, task_id: str, stage: Optional[str] = None) -> None:
+    ts = now_iso()
+    if stage:
+        conn.execute(
+            "UPDATE tasks SET heartbeat_at = ?, stage = ? WHERE id = ?",
+            (ts, stage, task_id),
+        )
+    else:
+        conn.execute("UPDATE tasks SET heartbeat_at = ? WHERE id = ?", (ts, task_id))
+
+
+def fail_task(conn: sqlite3.Connection, task_id: str, reason: str, stage: Optional[str] = None) -> None:
+    ts = now_iso()
+    conn.execute(
+        """
+        UPDATE tasks
+        SET status = 'failed', error_message = ?, finished_at = ?, heartbeat_at = ?,
+            stage = COALESCE(?, stage)
+        WHERE id = ?
+        """,
+        (reason[:2000], ts, ts, stage, task_id),
+    )
+
+
+def complete_task(
+    conn: sqlite3.Connection,
+    task_id: str,
+    *,
+    health_score: int,
+    scores: dict[str, Any],
+    findings: list[dict[str, Any]],
+    meta: dict[str, Any],
+    compare: Optional[dict[str, Any]] = None,
+) -> None:
+    ts = now_iso()
+    conn.execute(
+        """
+        UPDATE tasks
+        SET status = 'completed', stage = 'completed', finished_at = ?, heartbeat_at = ?,
+            health_score = ?, scores_json = ?, findings_json = ?, meta_json = ?, compare_json = ?,
+            error_message = NULL
+        WHERE id = ?
+        """,
+        (
+            ts,
+            ts,
+            health_score,
+            dumps_json(scores),
+            dumps_json(findings),
+            dumps_json(meta),
+            dumps_json(compare) if compare is not None else None,
+            task_id,
+        ),
+    )
+
+
+def fail_stale_running(conn: sqlite3.Connection, heartbeat_timeout_sec: int) -> int:
+    """Mark running tasks without heartbeat as failed. Returns count."""
+    rows = conn.execute(
+        "SELECT id, heartbeat_at, started_at FROM tasks WHERE status = 'running'"
+    ).fetchall()
+    count = 0
+    now = time.time()
+    for row in rows:
+        hb = row["heartbeat_at"] or row["started_at"]
+        if not hb:
+            continue
+        try:
+            hb_ts = datetime.fromisoformat(hb).timestamp()
+        except ValueError:
+            hb_ts = 0
+        if now - hb_ts > heartbeat_timeout_sec:
+            fail_task(conn, row["id"], "执行中断：心跳超时，不自动重跑", stage="failed")
+            count += 1
+    return count
+
+
+def due_monitor_sites(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    ts = now_iso()
+    rows = conn.execute(
+        """
+        SELECT * FROM sites
+        WHERE monitor_enabled = 1
+          AND (next_run_at IS NULL OR next_run_at <= ?)
+        ORDER BY next_run_at ASC
+        """,
+        (ts,),
+    ).fetchall()
+    return [row_to_dict(r) for r in rows]  # type: ignore
+
+
+def bump_site_next_run(conn: sqlite3.Connection, site_id: str, interval_hours: int) -> None:
+    # next run = now + interval
+    from datetime import timedelta
+
+    nxt = (datetime.now().astimezone() + timedelta(hours=interval_hours)).isoformat(timespec="seconds")
+    conn.execute(
+        "UPDATE sites SET next_run_at = ?, updated_at = ? WHERE id = ?",
+        (nxt, now_iso(), site_id),
+    )
+
+
+def set_site_baseline(conn: sqlite3.Connection, site_id: str, task_id: str) -> None:
+    conn.execute(
+        "UPDATE sites SET baseline_task_id = ?, updated_at = ? WHERE id = ?",
+        (task_id, now_iso(), site_id),
+    )
+
+
+def latest_completed_for_site(conn: sqlite3.Connection, site_id: str, before_task_id: Optional[str] = None) -> Optional[dict[str, Any]]:
+    if before_task_id:
+        return row_to_dict(
+            conn.execute(
+                """
+                SELECT * FROM tasks
+                WHERE site_id = ? AND status = 'completed' AND id != ?
+                ORDER BY finished_at DESC LIMIT 1
+                """,
+                (site_id, before_task_id),
+            ).fetchone()
+        )
+    return row_to_dict(
+        conn.execute(
+            """
+            SELECT * FROM tasks
+            WHERE site_id = ? AND status = 'completed'
+            ORDER BY finished_at DESC LIMIT 1
+            """,
+            (site_id,),
+        ).fetchone()
+    )

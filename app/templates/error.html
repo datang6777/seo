@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h1>出错了（{{ status_code }}）</h1>
+  <p class="err">{{ detail }}</p>
+  <p><a href="/">回首页</a></p>
+</div>
+{% endblock %}

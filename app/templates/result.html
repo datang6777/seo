@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h1>审计结果</h1>
+  <p class="muted">{{ task.url }} · 任务 {{ task.id }}</p>
+  <div class="score">{{ task.health_score }} <span style="font-size:1rem;color:#94a3b8">/ 100</span></div>
+  {% if task.scores and task.scores.top_findings %}
+  <p>主要发现：</p>
+  <ul>{% for t in task.scores.top_findings %}<li>{{ t }}</li>{% endfor %}</ul>
+  {% endif %}
+  <div class="row">
+    <a class="btn" href="/tasks/{{ task.id }}/files/report.html">网页报告</a>
+    <a class="btn secondary" href="/tasks/{{ task.id }}/files/report.pdf">PDF</a>
+    <a class="btn secondary" href="/tasks/{{ task.id }}/files/action-plan.md">行动计划</a>
+    <a class="btn secondary" href="/tasks/{{ task.id }}/compare">对比页</a>
+  </div>
+</div>
+<div class="card">
+  <h2>7 类得分</h2>
+  <div class="grid">
+  {% for c in task.scores.categories or [] %}
+    <div class="cat"><div class="muted">{{ c.name }}</div><div style="font-size:1.4rem;font-weight:700">{{ c.score }}</div><div class="muted">权重 {{ c.weight }}</div></div>
+  {% endfor %}
+  </div>
+</div>
+<div class="card">
+  <h2>发现</h2>
+  <table>
+    <thead><tr><th>级别</th><th>类别</th><th>标题</th><th>建议</th></tr></thead>
+    <tbody>
+    {% for f in task.findings %}
+      {% if f.severity != 'info' %}
+      <tr>
+        <td>{{ f.severity }}</td>
+        <td>{{ f.category }}</td>
+        <td>{{ f.title }}<div class="muted">{{ f.evidence }}</div></td>
+        <td>{{ f.recommendation }}</td>
+      </tr>
+      {% endif %}
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

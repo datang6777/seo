@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h1>对比结果</h1>
+  <p class="muted">任务 {{ task.id }} · {{ task.url }}</p>
+  {% if not task.compare %}
+    <p>本次还没有对比数据。登记站点并完成至少两次成功审计后，这里会显示与基线/上次的差异。</p>
+  {% else %}
+    <p>健康分：{{ task.compare.baseline_health_score }} → {{ task.compare.current_health_score }}
+      （{% if task.compare.health_delta > 0 %}+{% endif %}{{ task.compare.health_delta }}）
+      {% if task.compare.stable %}<span class="badge ok">稳定</span>{% endif %}
+    </p>
+    <h2>分类变化</h2>
+    <table>
+      <thead><tr><th>类别</th><th>基线</th><th>本次</th><th>变化</th></tr></thead>
+      <tbody>
+      {% for c in task.compare.category_deltas %}
+        <tr><td>{{ c.name }}</td><td>{{ c.baseline }}</td><td>{{ c.current }}</td><td>{{ c.delta }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <h2>新增问题</h2>
+    <ul>{% for f in task.compare.new_issues %}<li>[{{ f.severity }}] {{ f.title }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul>
+    <h2>已消失问题</h2>
+    <ul>{% for f in task.compare.resolved_issues %}<li>[{{ f.severity }}] {{ f.title }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul>
+    <h2>仍在的问题</h2>
+    <ul>{% for f in task.compare.lingering_issues %}<li>[{{ f.severity }}] {{ f.title }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul>
+  {% endif %}
+</div>
+{% endblock %}

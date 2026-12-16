@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h1>巡检设置</h1>
+  <p class="muted">{{ site.name }} — {{ site.url }}</p>
+  <form method="post" action="/sites/{{ site.id }}/monitor">
+    <label class="row"><input type="checkbox" name="monitor_enabled" value="1" {% if site.monitor_enabled %}checked{% endif %}/> 开启定时巡检</label>
+    <label>周期（小时，默认 168=每周）</label>
+    <input type="number" name="monitor_interval_hours" value="{{ site.monitor_interval_hours }}"/>
+    <label>对比基线任务（可选，默认第一次成功结果）</label>
+    <select name="baseline_task_id">
+      <option value="">自动（首次成功 / 已有基线）</option>
+      {% for t in completed_tasks %}
+      <option value="{{ t.id }}" {% if site.baseline_task_id==t.id %}selected{% endif %}>{{ t.id }} — 分 {{ t.health_score }} — {{ t.finished_at }}</option>
+      {% endfor %}
+    </select>
+    <div style="margin-top:12px"><button type="submit">保存</button></div>
+  </form>
+  <p class="muted">下次巡检时间：{{ site.next_run_at or '—' }}</p>
+</div>
+{% endblock %}
