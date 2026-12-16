@@ -1,67 +1,48 @@
 {% extends "auth_base.html" %}
 {% block title %}登录 · 极光效能部 SEO 优化站{% endblock %}
 {% block body %}
-<div class="auth-page">
-  <section class="auth-brand">
-    <div class="auth-brand-inner">
-      <div class="brand-badge">极光效能部 · SEO 优化站</div>
-      <h1>站点 SEO 检查<br/>报告与定时巡检</h1>
-      <p class="lead">提交检测任务、查看结构化报告、跟踪历史趋势。账号隔离，报告仅本人可见。</p>
-      <div class="auth-steps">
-        <div class="auth-step">
-          <div class="n">1</div>
-          <div>
-            <h3>提交站点地址</h3>
-            <p>输入要检查的 URL，系统排队抓取并做 SEO 审计。</p>
-          </div>
-        </div>
-        <div class="auth-step">
-          <div class="n">2</div>
-          <div>
-            <h3>生成结构化报告</h3>
-            <p>标题、元信息、性能线索与问题清单，按评分版本可对比。</p>
-          </div>
-        </div>
-        <div class="auth-step">
-          <div class="n">3</div>
-          <div>
-            <h3>定时巡检与对比</h3>
-            <p>绑定站点后可设置巡检，发现漂移与回归。</p>
-          </div>
-        </div>
+<main class="ops-login">
+  <div class="ops-grid" aria-hidden="true"></div>
+  <header class="ops-brand"><span class="ops-symbol">✦</span><strong>SEO 优化站</strong><span class="ops-brand-divider"></span><span>SEO AUDIT</span></header>
+  <div class="ops-login-layout">
+    <section class="ops-intro">
+      <div class="ops-eyebrow"><span></span> SEO · UNDER CONTROL</div>
+      <h1>每一次检查，<br>都有<span>清晰的结论。</span></h1>
+      <p class="ops-description">把站点检查、报告与定时巡检连成一条线。<br>让优化更有依据，让每次变化都有迹可循。</p>
+      <div class="ops-flow" aria-label="SEO 检查流程">
+        <div><span>01</span><strong>提交检查</strong><small>填写要检查的网址</small></div>
+        <b>→</b>
+        <div><span>02</span><strong>分析诊断</strong><small>抓取页面并逐项检查</small></div>
+        <b>→</b>
+        <div><span>03</span><strong>报告对比</strong><small>查看得分与改进建议</small></div>
       </div>
-      <div class="auth-terminal">
-        <div class="bar">
-          <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
-          <span>seo-check · session</span>
-        </div>
-        <pre><span class="cmd">$</span> seo audit https://example.com
-<span class="ok">✓</span> queued → fetch → check → report
-<span class="ok">✓</span> score ready · owner-isolated
-<span class="cmd">$</span> seo history --mine
-<span class="ok">✓</span> only your tasks &amp; reports</pre>
+      <div class="ops-terminal" aria-hidden="true">
+        <div><i></i><i></i><i></i><span>seo 检查 / 流程</span></div>
+        <p><em>›</em> 提交网址 <span>→</span> 抓取页面 <span>→</span> 逐项检查 <span>→</span> 生成报告</p>
+        <p class="ops-terminal-note">每次检查都有报告，每次变化都可对比。<span class="ops-cursor">▍</span></p>
       </div>
-    </div>
-  </section>
-  <section class="auth-panel">
-    <div class="auth-card">
-      <h2>登录</h2>
-      <p class="sub">使用本站用户名和密码进入后台</p>
-      {% if error %}<div class="auth-alert">{{ error }}</div>{% endif %}
+    </section>
+    <section class="ops-login-card" aria-labelledby="login-title">
+      <div class="ops-card-top"><span>IDENTITY / ACCESS</span><span class="ops-card-icon">↗</span></div>
+      <h2 id="login-title">登录工作台</h2>
+      <p class="ops-card-caption">欢迎回来，请使用你的 SEO 优化站账号登录。</p>
+      {% if error %}<div class="ops-alert">{{ error }}</div>{% endif %}
       <form method="post" action="/login">
-        <input type="hidden" name="next" value="{{ next or '/' }}" />
-        <div class="field">
+        <input type="hidden" name="next" value="{{ next or '/' }}"/>
+        <div class="ops-field">
           <label for="username">用户名</label>
-          <input id="username" name="username" autocomplete="username" required />
+          <input id="username" name="username" autocomplete="username" required placeholder="请输入用户名"/>
         </div>
-        <div class="field">
+        <div class="ops-field">
           <label for="password">密码</label>
-          <input id="password" name="password" type="password" autocomplete="current-password" required />
+          <input id="password" name="password" type="password" autocomplete="current-password" required placeholder="请输入密码"/>
         </div>
-        <button class="btn-primary" type="submit">登录</button>
+        <button class="ops-submit" type="submit">登录</button>
       </form>
-      <div class="foot">还没有账号？<a href="/register">注册</a></div>
-    </div>
-  </section>
-</div>
+      <p class="ops-switch">还没有账号？<a href="/register">立即注册</a></p>
+      <div class="ops-card-note"><span>◇</span> 检测报告仅本人可见 · 请妥善保管登录凭据</div>
+    </section>
+  </div>
+  <footer class="ops-footer"><span>极光效能部 · SEO 优化站</span><span>有据可查，持续优化。</span></footer>
+</main>
 {% endblock %}

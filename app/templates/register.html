@@ -1,60 +1,51 @@
 {% extends "auth_base.html" %}
 {% block title %}注册 · 极光效能部 SEO 优化站{% endblock %}
 {% block body %}
-<div class="auth-page">
-  <section class="auth-brand">
-    <div class="auth-brand-inner">
-      <div class="brand-badge">极光效能部 · SEO 优化站</div>
-      <h1>创建账号<br/>开始 SEO 检查</h1>
-      <p class="lead">注册后即可提交检测、查看个人报告历史。任务与报告按用户隔离，互不可见。</p>
-      <div class="auth-steps">
-        <div class="auth-step">
-          <div class="n">1</div>
-          <div><h3>注册本站账号</h3><p>用户名 + 密码，无需第三方登录。</p></div>
-        </div>
-        <div class="auth-step">
-          <div class="n">2</div>
-          <div><h3>提交检测任务</h3><p>同一时间全局只跑一个审计，排队有序执行。</p></div>
-        </div>
-        <div class="auth-step">
-          <div class="n">3</div>
-          <div><h3>查看专属报告</h3><p>历史、对比与站点仅展示你自己的数据。</p></div>
-        </div>
+<main class="ops-login">
+  <div class="ops-grid" aria-hidden="true"></div>
+  <header class="ops-brand"><span class="ops-symbol">✦</span><strong>SEO 优化站</strong><span class="ops-brand-divider"></span><span>SEO AUDIT</span></header>
+  <div class="ops-login-layout">
+    <section class="ops-intro">
+      <div class="ops-eyebrow"><span></span> SEO · UNDER CONTROL</div>
+      <h1>创建你的账号，<br>开启<span>站点优化之旅。</span></h1>
+      <p class="ops-description">注册后即可提交检查、查看报告与设置定时巡检。<br>每个账号的检测记录相互独立，只对本人可见。</p>
+      <div class="ops-flow" aria-label="SEO 检查流程">
+        <div><span>01</span><strong>注册账号</strong><small>设置用户名与密码</small></div>
+        <b>→</b>
+        <div><span>02</span><strong>提交检查</strong><small>填写要检查的网址</small></div>
+        <b>→</b>
+        <div><span>03</span><strong>查看报告</strong><small>得分、问题与改进建议</small></div>
       </div>
-      <div class="auth-terminal">
-        <div class="bar">
-          <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
-          <span>seo-register · guide</span>
-        </div>
-        <pre><span class="cmd">$</span> account create --local
-<span class="ok">✓</span> username/password auth
-<span class="ok">✓</span> reports scoped to your user
-<span class="cmd">$</span> ready for first audit</pre>
+      <div class="ops-terminal" aria-hidden="true">
+        <div><i></i><i></i><i></i><span>seo 检查 / 流程</span></div>
+        <p><em>›</em> 注册账号 <span>→</span> 提交网址 <span>→</span> 生成报告 <span>→</span> 定时巡检</p>
+        <p class="ops-terminal-note">从第一次检查开始，持续跟踪站点表现。<span class="ops-cursor">▍</span></p>
       </div>
-    </div>
-  </section>
-  <section class="auth-panel">
-    <div class="auth-card">
-      <h2>注册</h2>
-      <p class="sub">创建极光效能部 SEO 优化站账号</p>
-      {% if error %}<div class="auth-alert">{{ error }}</div>{% endif %}
+    </section>
+    <section class="ops-login-card" aria-labelledby="register-title">
+      <div class="ops-card-top"><span>IDENTITY / REGISTER</span><span class="ops-card-icon">↗</span></div>
+      <h2 id="register-title">注册账号</h2>
+      <p class="ops-card-caption">创建 SEO 优化站账号，使用用户名和密码登录。</p>
+      {% if error %}<div class="ops-alert">{{ error }}</div>{% endif %}
       <form method="post" action="/register">
-        <div class="field">
+        <div class="ops-field">
           <label for="username">用户名</label>
-          <input id="username" name="username" autocomplete="username" required minlength="2" maxlength="32" value="{{ username or '' }}" />
+          <input id="username" name="username" autocomplete="username" required minlength="2" maxlength="32" placeholder="2–32 位字母、数字或中文" value="{{ username or '' }}"/>
         </div>
-        <div class="field">
-          <label for="password">密码（至少 8 位）</label>
-          <input id="password" name="password" type="password" autocomplete="new-password" required minlength="8" />
+        <div class="ops-field">
+          <label for="password">密码</label>
+          <input id="password" name="password" type="password" autocomplete="new-password" required minlength="8" placeholder="至少 8 位"/>
         </div>
-        <div class="field">
+        <div class="ops-field">
           <label for="password2">确认密码</label>
-          <input id="password2" name="password2" type="password" autocomplete="new-password" required minlength="8" />
+          <input id="password2" name="password2" type="password" autocomplete="new-password" required minlength="8" placeholder="再次输入密码"/>
         </div>
-        <button class="btn-primary" type="submit">注册并登录</button>
+        <button class="ops-submit" type="submit">注册并登录</button>
       </form>
-      <div class="foot">已有账号？<a href="/login">去登录</a></div>
-    </div>
-  </section>
-</div>
+      <p class="ops-switch">已有账号？<a href="/login">返回登录</a></p>
+      <div class="ops-card-note"><span>◇</span> 检测报告仅本人可见 · 请妥善保管登录凭据</div>
+    </section>
+  </div>
+  <footer class="ops-footer"><span>极光效能部 · SEO 优化站</span><span>有据可查，持续优化。</span></footer>
+</main>
 {% endblock %}

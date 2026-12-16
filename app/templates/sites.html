@@ -1,30 +1,31 @@
 {% extends "base.html" %}
-{% block crumb %}<span>站点</span> / <strong>列表</strong>{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
+    <div class="eyebrow">SITES</div>
     <h1>站点</h1>
-    <p>登记站点后可一键审计，并配置定时巡检</p>
+    <p>登记站点后可一键检查，并配置定时巡检</p>
   </div>
 </div>
 
-<div class="card">
+<div class="list-card">
+  <div class="list-toolbar">
+    <div class="lt-title"><h2>站点列表</h2><small>共 {{ sites|length }} 个站点</small></div>
+  </div>
   <div class="table-wrap">
     <table class="data">
-      <thead>
-        <tr><th>项目</th><th>名称</th><th>网址</th><th>环境</th><th>最近分</th><th>巡检</th><th>操作</th></tr>
-      </thead>
+      <thead><tr><th>项目</th><th>名称</th><th>网址</th><th>环境</th><th>最近健康分</th><th>定时巡检</th><th>操作</th></tr></thead>
       <tbody>
       {% for s in sites %}
         <tr>
-          <td>{{ s.project_code }}</td>
+          <td>{{ s.project_code or '—' }}</td>
           <td>{{ s.name }}</td>
-          <td title="{{ s.url }}">{{ s.url[:48] }}{% if s.url|length > 48 %}…{% endif %}</td>
+          <td title="{{ s.url }}">{{ s.url[:56] }}{% if s.url|length > 56 %}…{% endif %}</td>
           <td>{{ s.environment }}</td>
           <td>{{ s.last_health_score if s.last_health_score is not none else '—' }}</td>
-          <td>{% if s.monitor_enabled %}<span class="tag tag-blue">开 / {{ s.monitor_interval_hours }}h</span>{% else %}<span class="tag tag-slate">关</span>{% endif %}</td>
-          <td>
-            <form method="post" action="/sites/{{ s.id }}/audit" style="display:inline"><button class="btn btn-sm btn-primary" type="submit">审计</button></form>
+          <td>{% if s.monitor_enabled %}<span class="tag tag-blue">已开启 · {{ s.monitor_interval_hours }} 小时</span>{% else %}<span class="tag tag-slate">未开启</span>{% endif %}</td>
+          <td class="ops">
+            <form method="post" action="/sites/{{ s.id }}/audit" style="display:inline"><button class="btn btn-sm btn-primary" type="submit">检查</button></form>
             <a class="btn btn-sm" href="/sites/{{ s.id }}/monitor">巡检设置</a>
           </td>
         </tr>
@@ -36,41 +37,18 @@
   </div>
 </div>
 
-<div class="card card-pad" style="margin-top:16px;max-width:640px">
-  <div class="panel-title"><h2>登记站点</h2><span>新建</span></div>
-  <form method="post" action="/sites" class="form-grid">
-    <div class="row inline">
-      <div class="row">
-        <label>项目编号</label>
-        <input name="project_code" placeholder="例如 081"/>
-      </div>
-      <div class="row">
-        <label>名称</label>
-        <input name="name" required placeholder="项目名称"/>
-      </div>
+<div class="card form-card" style="margin-top:16px">
+  <div class="card-head"><h2>登记站点</h2><span class="sub">新建</span></div>
+  <form method="post" action="/sites">
+    <div class="form-body">
+      <div class="form-item"><label>项目编号</label><div><input name="project_code" placeholder="例如 081"/></div></div>
+      <div class="form-item"><label><span class="req">*</span>名称</label><div><input name="name" required placeholder="项目名称"/></div></div>
+      <div class="form-item"><label><span class="req">*</span>网址</label><div><input name="url" required placeholder="https://..."/></div></div>
+      <div class="form-item"><label>环境</label><div><select name="environment"><option>正式</option><option>测试</option><option>开发中</option></select></div></div>
+      <div class="form-item"><label>巡检周期</label><div><input name="monitor_interval_hours" type="number" value="168"/><div class="hint">单位：小时，默认 168（每周）</div></div></div>
+      <div class="form-item check"><label>定时巡检</label><div class="ctl"><input type="checkbox" name="monitor_enabled" value="1" id="mon"/><label for="mon" style="text-align:left">开启定时巡检</label></div></div>
     </div>
-    <div class="row">
-      <label>网址</label>
-      <input name="url" required placeholder="https://..."/>
-    </div>
-    <div class="row inline">
-      <div class="row">
-        <label>环境</label>
-        <select name="environment">
-          <option>正式</option><option>测试</option><option>开发中</option>
-        </select>
-      </div>
-      <div class="row">
-        <label>巡检周期（小时）</label>
-        <input name="monitor_interval_hours" type="number" value="168"/>
-      </div>
-    </div>
-    <label class="row" style="display:flex;align-items:center;gap:8px;font-weight:600">
-      <input type="checkbox" name="monitor_enabled" value="1"/> 开启定时巡检
-    </label>
-    <div style="display:flex;justify-content:flex-end">
-      <button class="btn btn-primary" type="submit">保存站点</button>
-    </div>
+    <div class="form-foot"><button class="btn btn-primary" type="submit">保存站点</button></div>
   </form>
 </div>
 {% endblock %}

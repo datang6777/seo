@@ -9,41 +9,49 @@
 </head>
 <body>
 {% if user %}
-<div class="app-shell">
+<div class="layout">
   <aside class="sidebar">
-    <a class="logo" href="/">
-      <div class="logo-mark">SEO</div>
-      <div>
-        <strong>SEO 优化站</strong>
-        <small>极光效能部</small>
-      </div>
+    <a class="side-brand" href="/">
+      <span class="mark">SEO</span>
+      <span>SEO 优化站<small>极光效能部</small></span>
     </a>
-    <div class="nav-section">导航</div>
-    <a class="nav-item {% if nav=='home' %}active{% endif %}" href="/"><span class="ico">▣</span>首页概览</a>
-    <a class="nav-item {% if nav=='check' %}active{% endif %}" href="/check"><span class="ico">＋</span>开始检查</a>
-    <a class="nav-item {% if nav=='sites' %}active{% endif %}" href="/sites"><span class="ico">◎</span>站点</a>
-    <a class="nav-item {% if nav=='history' %}active{% endif %}" href="/tasks"><span class="ico">≡</span>历史</a>
-    <a class="nav-item {% if nav=='me' %}active{% endif %}" href="/me"><span class="ico">☺</span>个人中心</a>
-    <div class="sidebar-foot">
-      <div class="user">{{ user.username }}{% if user.is_internal %} · 内部{% endif %}</div>
-      <div class="meta">报告仅本人可见</div>
-      <form method="post" action="/logout" style="margin-top:10px">
-        <button class="btn btn-sm" type="submit" style="width:100%;background:#1e293b;border-color:#334155;color:#e2e8f0">退出登录</button>
-      </form>
-    </div>
+    <nav class="side-menu">
+      <div class="side-group">SEO 检查</div>
+      <a class="side-item {% if nav=='home' %}active{% endif %}" href="/">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>首页概览</a>
+      <a class="side-item {% if nav=='check' %}active{% endif %}" href="/check">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5M11 8v6M8 11h6"/></svg>开始检查</a>
+      <a class="side-item {% if nav=='sites' %}active{% endif %}" href="/sites">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>站点</a>
+      <a class="side-item {% if nav=='history' %}active{% endif %}" href="/tasks">
+        <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l3 2"/></svg>历史</a>
+      <div class="side-group">账号</div>
+      <a class="side-item {% if nav=='me' %}active{% endif %}" href="/me">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>个人中心</a>
+    </nav>
+    <div class="side-foot">检测报告仅本人可见</div>
   </aside>
-  <div class="main-wrap">
+  <div class="main">
     <header class="topbar">
-      <div class="crumb">{% block crumb %}<strong>{{ title or '' }}</strong>{% endblock %}</div>
-      <div class="topbar-actions">
-        <a class="btn btn-primary btn-sm" href="/check">＋ 开始检查</a>
+      <div class="crumb-mini">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        {% block topcrumb %}<span>SEO 优化站</span> / <b>{{ title or '' }}</b>{% endblock %}
+      </div>
+      <div class="top-user">
+        <span class="avatar">{{ user.username[:1] }}</span>
+        <span>{{ user.username }}</span>
+        <span class="role">{% if user.is_internal %}内部账号{% else %}普通账号{% endif %}</span>
+        <form method="post" action="/logout"><button type="submit">退出登录</button></form>
       </div>
     </header>
+    <div class="tabbar">
+      {% block tabs %}<div class="tab active"><span class="dot"></span>{{ title or '' }}</div>{% endblock %}
+    </div>
     <main class="content">
 {% else %}
-<header class="topbar">
-  <div class="crumb"><strong>极光效能部 SEO 优化站</strong></div>
-  <div class="topbar-actions">
+<header class="guest-top">
+  <a class="brand" href="/"><span class="mark">SEO</span>极光效能部 SEO 优化站</a>
+  <div style="display:flex;gap:8px">
     <a class="btn" href="/login">登录</a>
     <a class="btn btn-primary" href="/register">注册</a>
   </div>

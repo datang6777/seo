@@ -1,0 +1,6 @@
+{%- macro status_tag(t) -%}
+{%- if t.status=='completed' -%}<span class="tag tag-green">已完成</span>
+{%- elif t.status=='failed' -%}<span class="tag tag-red">失败</span>
+{%- elif t.status=='running' -%}<span class="tag tag-amber">执行中</span>
+{%- else -%}<span class="tag tag-slate">排队中</span>{%- endif -%}
+{%- endmacro -%}

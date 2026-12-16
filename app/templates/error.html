@@ -1,9 +1,10 @@
 {% extends "base.html" %}
-{% block crumb %}<strong>出错了</strong>{% endblock %}
 {% block content %}
-<div class="card card-pad" style="max-width:640px;margin:24px auto">
-  <h1 style="margin-top:0">出错了（{{ status_code }}）</h1>
-  <div class="alert alert-error">{{ detail }}</div>
-  <p><a class="btn" href="/">回首页</a></p>
+<div class="card form-card" style="margin:32px auto">
+  <div class="card-head"><h2>出错了（{{ status_code }}）</h2></div>
+  <div class="card-pad">
+    <div class="alert alert-error">{{ detail }}</div>
+    <a class="btn" href="/">回首页</a>
+  </div>
 </div>
 {% endblock %}

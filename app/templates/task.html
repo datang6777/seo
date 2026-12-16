@@ -1,91 +1,142 @@
 {% extends "base.html" %}
-{% block crumb %}<span>任务</span> / <strong>详情</strong>{% endblock %}
+{% from "_macros.html" import status_tag %}
+{% block tabs %}<a class="tab" href="/tasks">历史</a><div class="tab active"><span class="dot"></span>任务详情</div>{% endblock %}
 {% block content %}
 {% set st = task.status %}
 {% set stage = task.stage or '' %}
-{% if st == 'completed' %}
-  {% set step_i = 5 %}
+{% if st == 'completed' %}{% set step_i = 5 %}
 {% elif st == 'failed' %}
-  {% set step_i = 0 %}
-{% elif stage == 'report' %}
-  {% set step_i = 4 %}
-{% elif stage == 'check' %}
-  {% set step_i = 3 %}
-{% elif stage == 'fetch' or st == 'running' %}
-  {% set step_i = 2 %}
-{% else %}
-  {% set step_i = 1 %}
+  {% if stage == 'report' %}{% set step_i = 4 %}{% elif stage == 'check' %}{% set step_i = 3 %}{% else %}{% set step_i = 2 %}{% endif %}
+{% elif stage == 'report' %}{% set step_i = 4 %}
+{% elif stage == 'check' %}{% set step_i = 3 %}
+{% elif stage == 'fetch' or st == 'running' %}{% set step_i = 2 %}
+{% else %}{% set step_i = 1 %}
 {% endif %}
+{% set labels = ['排队', '抓取', '检查', '生成报告', '完成'] %}
 
-<div class="page-head">
+<div class="detail-head">
   <div>
-    <h1>任务详情</h1>
-    <p class="mono">{{ task.id }}</p>
+    <div class="eyebrow">TASK DETAIL</div>
+    <h1>任务详情 {{ status_tag(task) }}</h1>
+    <div class="meta">任务编号 <span class="mono">{{ task.id }}</span> · {{ task.url }}</div>
   </div>
-  <div style="display:flex;gap:8px">
+  <div class="actions">
+    <a class="btn" href="/tasks">返回列表</a>
     {% if task.status=='completed' %}
       <a class="btn btn-primary" href="/tasks/{{ task.id }}/result">查看结果</a>
-      <a class="btn" href="/tasks/{{ task.id }}/compare">对比</a>
-    {% else %}
+    {% elif task.status!='failed' %}
       <a class="btn" href="/tasks/{{ task.id }}">刷新</a>
     {% endif %}
   </div>
 </div>
 
-{% if dedup %}<div class="alert alert-info">同站点已有未完成任务，已返回该任务。</div>{% endif %}
+{% if dedup %}<div class="alert alert-info">同一站点已有未完成的任务，已为你打开该任务。</div>{% endif %}
 {% if task.status=='failed' %}<div class="alert alert-error">任务失败{% if task.error_message %}：{{ task.error_message }}{% endif %}</div>{% endif %}
 
 <div class="steps">
-  <div class="step {% if step_i > 1 %}done{% elif step_i == 1 %}active{% endif %}">
-    <div class="dot">1</div><div class="lab">排队</div>
+  {% for i in range(1, 6) %}
+  <div class="step {% if st=='failed' and i==step_i %}failed{% elif step_i > i or step_i == 5 and i == 5 and st=='completed' %}done{% elif step_i == i %}active{% endif %}">
+    <div class="line"></div>
+    <div class="dot">{% if st=='failed' and i==step_i %}✕{% elif step_i > i or (step_i == 5 and i == 5 and st=='completed') %}✓{% else %}{{ i }}{% endif %}</div>
+    <div class="lab">{{ labels[i-1] }}{% if st=='failed' and i==step_i %}（失败）{% endif %}</div>
+    <div class="tm">{% if i==1 %}{{ task.created_at|fmt_time }}{% elif i==2 and task.started_at %}{{ task.started_at|fmt_time }}{% elif i==5 and task.finished_at and st=='completed' %}{{ task.finished_at|fmt_time }}{% endif %}</div>
   </div>
-  <div class="step {% if step_i > 2 %}done{% elif step_i == 2 %}active{% endif %}">
-    <div class="dot">2</div><div class="lab">抓取</div>
-  </div>
-  <div class="step {% if step_i > 3 %}done{% elif step_i == 3 %}active{% endif %}">
-    <div class="dot">3</div><div class="lab">检查</div>
-  </div>
-  <div class="step {% if step_i > 4 %}done{% elif step_i == 4 %}active{% endif %}">
-    <div class="dot">4</div><div class="lab">生成报告</div>
-  </div>
-  <div class="step {% if step_i >= 5 %}done active{% endif %}">
-    <div class="dot">5</div><div class="lab">完成</div>
-  </div>
+  {% endfor %}
 </div>
 
 <div class="detail-layout">
-  <div class="card card-pad">
-    <div class="panel-title"><h2>基本信息</h2>
-      {% if task.status=='completed' %}<span class="tag tag-green">已完成</span>
-      {% elif task.status=='failed' %}<span class="tag tag-red">失败</span>
-      {% elif task.status=='running' %}<span class="tag tag-amber">执行中 / {{ task.stage }}</span>
-      {% else %}<span class="tag tag-slate">排队中，前面还有 {{ task.queue_ahead }} 个</span>{% endif %}
-    </div>
-    <div class="info-grid">
-      <div class="k">网址</div><div class="v">{{ task.url }}</div>
-      <div class="k">来源</div><div class="v">{{ task.source }}</div>
-      <div class="k">阶段</div><div class="v">{{ task.stage or '—' }}</div>
-      <div class="k">提交时间</div><div class="v">{{ task.created_at }}</div>
-      <div class="k">开始时间</div><div class="v">{{ task.started_at or '—' }}</div>
-      <div class="k">结束时间</div><div class="v">{{ task.finished_at or '—' }}</div>
-      {% if task.health_score is not none %}
-      <div class="k">健康分</div><div class="v"><strong>{{ task.health_score }}</strong> / 100</div>
-      {% endif %}
+  <div>
+    <div class="card">
+      <div class="card-head"><h2 class="section-title">基本信息</h2></div>
+      <div class="card-pad">
+        <div class="desc">
+          <div class="cell full"><div class="k">检查网址</div><div class="v"><a href="{{ task.url }}" target="_blank" rel="noopener noreferrer">{{ task.url }}</a></div></div>
+          <div class="cell"><div class="k">任务来源</div><div class="v">{{ task.source|cn }}</div></div>
+          <div class="cell"><div class="k">当前状态</div><div class="v">{{ status_tag(task) }}</div></div>
+          <div class="cell"><div class="k">当前阶段</div><div class="v">{{ task.stage|cn }}</div></div>
+          <div class="cell"><div class="k">归属站点</div><div class="v">{{ ((task.project_code or '') ~ ' ' ~ (task.site_name or ''))|trim or '临时检查' }}</div></div>
+          <div class="cell"><div class="k">提交时间</div><div class="v">{{ task.created_at|fmt_time }}</div></div>
+          <div class="cell"><div class="k">开始时间</div><div class="v">{{ task.started_at|fmt_time }}</div></div>
+          <div class="cell"><div class="k">结束时间</div><div class="v">{{ task.finished_at|fmt_time }}</div></div>
+          <div class="cell"><div class="k">健康分</div><div class="v">{% if task.health_score is not none %}<strong>{{ task.health_score }}</strong> / 100{% else %}—{% endif %}</div></div>
+          {% if task.status=='queued' %}
+          <div class="cell full"><div class="k">排队情况</div><div class="v">前面还有 {{ task.queue_ahead }} 个任务</div></div>
+          {% endif %}
+          {% if task.error_message %}
+          <div class="cell full"><div class="k">失败原因</div><div class="v" style="color:#b91c1c">{{ task.error_message }}</div></div>
+          {% endif %}
+        </div>
+      </div>
     </div>
   </div>
-  <div class="card card-pad">
-    <div class="panel-title"><h2>执行记录</h2><span>状态与时间线</span></div>
-    <div class="log-box">[{{ task.created_at }}] created · {{ task.source }}
-{% if task.started_at %}[{{ task.started_at }}] started · stage={{ task.stage }}
-{% endif %}{% if task.status=='running' %}[{{ task.heartbeat_at or 'now' }}] heartbeat · {{ task.stage }}
-{% endif %}{% if task.finished_at %}[{{ task.finished_at }}] finished · {{ task.status }}{% if task.health_score is not none %} · score={{ task.health_score }}{% endif %}
-{% endif %}{% if task.error_message %}[{{ task.finished_at or task.created_at }}] error · {{ task.error_message }}
-{% endif %}{% if task.status=='queued' %}waiting in queue · ahead={{ task.queue_ahead }}
-{% endif %}</div>
-    {% if task.status not in ['completed','failed'] %}
-    <p class="muted" style="margin:12px 0 0;font-size:12px">页面约 5 秒自动刷新</p>
-    <script>setTimeout(function(){ location.reload(); }, 5000);</script>
-    {% endif %}
+  <div>
+    <div class="card">
+      <div class="card-head"><h2 class="section-title">操作</h2></div>
+      <div class="card-pad side-actions">
+        {% if task.status=='completed' %}
+          <a class="btn btn-primary" href="/tasks/{{ task.id }}/result">查看审计结果</a>
+          <a class="btn" href="/tasks/{{ task.id }}/compare">与历史结果对比</a>
+          <a class="btn" href="/tasks/{{ task.id }}/files/report.pdf">下载 PDF 报告</a>
+        {% elif task.status=='failed' %}
+          <a class="btn btn-primary" href="/check">重新提交检查</a>
+        {% else %}
+          <a class="btn" href="/tasks/{{ task.id }}">刷新进度</a>
+        {% endif %}
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2 class="section-title">执行记录</h2></div>
+      <div class="card-pad">
+        <ul class="timeline">
+          <li>
+            <span class="node"></span>
+            <div class="t-title">任务已提交</div>
+            <div class="t-time">{{ task.created_at|fmt_time }}</div>
+            <div class="t-desc">来源：{{ task.source|cn }}，进入排队等待执行</div>
+          </li>
+          {% if task.started_at %}
+          <li>
+            <span class="node"></span>
+            <div class="t-title">开始执行</div>
+            <div class="t-time">{{ task.started_at|fmt_time }}</div>
+            <div class="t-desc">开始抓取页面并逐项检查</div>
+          </li>
+          {% endif %}
+          {% if task.status=='running' %}
+          <li class="wait">
+            <span class="node"></span>
+            <div class="t-title">正在{{ task.stage|cn }}</div>
+            <div class="t-time">最近进度更新：{{ task.heartbeat_at|fmt_time }}</div>
+            <div class="t-desc">页面每 5 秒自动刷新</div>
+          </li>
+          {% elif task.status=='queued' %}
+          <li class="wait">
+            <span class="node"></span>
+            <div class="t-title">排队中</div>
+            <div class="t-desc">前面还有 {{ task.queue_ahead }} 个任务，页面每 5 秒自动刷新</div>
+          </li>
+          {% endif %}
+          {% if task.status=='completed' %}
+          <li>
+            <span class="node"></span>
+            <div class="t-title">检查完成，报告已生成</div>
+            <div class="t-time">{{ task.finished_at|fmt_time }}</div>
+            {% if task.health_score is not none %}<div class="t-desc">健康分 {{ task.health_score }} / 100</div>{% endif %}
+          </li>
+          {% elif task.status=='failed' %}
+          <li class="bad">
+            <span class="node"></span>
+            <div class="t-title">任务失败</div>
+            <div class="t-time">{{ task.finished_at|fmt_time }}</div>
+            {% if task.error_message %}<div class="t-desc">{{ task.error_message }}</div>{% endif %}
+          </li>
+          {% endif %}
+        </ul>
+      </div>
+    </div>
   </div>
 </div>
+{% if task.status not in ['completed','failed'] %}
+<script>setTimeout(function(){ location.reload(); }, 5000);</script>
+{% endif %}
 {% endblock %}

@@ -40,6 +40,39 @@ def _ctx_user(request: Request) -> dict[str, Any]:
 
 
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"), context_processors=[_ctx_user])
+
+
+# ---------- 仅用于页面展示的格式化（不改变数据与业务逻辑） ----------
+def fmt_time(value):
+    """2026-12-16T13:40:22+08:00 -> 2026-12-16 13:40:22"""
+    if not value:
+        return "—"
+    s = str(value).replace("T", " ")
+    if len(s) > 19 and s[19] in "+-Z":
+        s = s[:19]
+    return s[:19] if len(s) >= 19 else s
+
+
+_LABELS = {
+    "manual": "手动", "scheduled": "定时巡检", "site": "站点",
+    "queued": "排队中", "running": "执行中", "completed": "已完成", "failed": "失败",
+    "fetch": "抓取", "check": "检查", "report": "生成报告",
+    "critical": "严重", "high": "高", "medium": "中", "low": "低", "info": "提示",
+    "warn": "警告", "warning": "警告", "error": "错误",
+    "Technical SEO": "技术 SEO", "Content Quality": "内容质量", "On-Page SEO": "页面 SEO",
+    "Schema / Structured Data": "结构化数据", "Performance (CWV)": "性能（核心指标）",
+    "AI Search Readiness": "AI 搜索就绪度", "Images": "图片",
+}
+
+
+def cn_label(value):
+    if value is None or value == "":
+        return "—"
+    return _LABELS.get(str(value), str(value))
+
+
+templates.env.filters["fmt_time"] = fmt_time
+templates.env.filters["cn"] = cn_label
 static_dir = Path(__file__).parent / "static"
 static_dir.mkdir(exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")

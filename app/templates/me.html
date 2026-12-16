@@ -1,60 +1,48 @@
 {% extends "base.html" %}
-{% block crumb %}<span>账号</span> / <strong>个人中心</strong>{% endblock %}
+{% from "_macros.html" import status_tag %}
 {% block content %}
 <div class="page-head">
   <div>
+    <div class="eyebrow">ACCOUNT</div>
     <h1>个人中心</h1>
-    <p>用户 {{ user.username }}{% if user.is_internal %}（内部账号）{% endif %} · 报告仅本人可见</p>
+    <p>账号 {{ user.username }}{% if user.is_internal %}（内部账号）{% endif %} · 检测报告只对本人可见</p>
   </div>
 </div>
 
 <div class="stat-grid">
-  <div class="stat-card slate">
-    <div class="label">我登记的站点</div>
-    <div class="value">{{ owned_sites|length }}</div>
-    <div class="hint">{% if owned_sites %}{% for s in owned_sites[:3] %}{{ s.name }}{% if not loop.last %}、{% endif %}{% endfor %}{% if owned_sites|length > 3 %}…{% endif %}{% else %}暂无{% endif %}</div>
+  <div class="stat-card violet">
+    <div class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></div>
+    <div><div class="label">我登记的站点</div><div class="value">{{ owned_sites|length }}</div><div class="hint">{% if owned_sites %}{% for s in owned_sites[:2] %}{{ s.name }}{% if not loop.last %}、{% endif %}{% endfor %}{% else %}暂无{% endif %}</div></div>
   </div>
   <div class="stat-card blue">
-    <div class="label">我提交的检测</div>
-    <div class="value">{{ tasks|length }}</div>
-    <div class="hint">不含他人任务</div>
+    <div class="ico"><svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg></div>
+    <div><div class="label">我提交的检测</div><div class="value">{{ tasks|length }}</div><div class="hint">不含他人任务</div></div>
   </div>
   <div class="stat-card amber">
-    <div class="label">站点巡检记录</div>
-    <div class="value">{{ scheduled|length }}</div>
-    <div class="hint">归站点登记人可见</div>
+    <div class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+    <div><div class="label">站点巡检记录</div><div class="value">{{ scheduled|length }}</div><div class="hint">我登记站点的定时巡检</div></div>
   </div>
   <div class="stat-card green">
-    <div class="label">账号类型</div>
-    <div class="value" style="font-size:18px;margin-top:14px">{% if user.is_internal %}内部{% else %}普通{% endif %}</div>
-    <div class="hint">用户名密码登录</div>
+    <div class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></div>
+    <div><div class="label">账号类型</div><div class="value" style="font-size:24px">{% if user.is_internal %}内部{% else %}普通{% endif %}</div><div class="hint">用户名密码登录</div></div>
   </div>
 </div>
 
-<div class="card">
-  <div class="card-pad" style="padding-bottom:8px"><div class="panel-title"><h2>我提交的检测</h2></div></div>
+<div class="list-card">
+  <div class="list-toolbar"><div class="lt-title"><h2>我提交的检测</h2><small>共 {{ tasks|length }} 条</small></div><a href="/check">＋ 新建检测</a></div>
   <div class="table-wrap">
     <table class="data">
       <thead><tr><th>提交时间</th><th>网址</th><th>状态</th><th>健康分</th><th>报告</th></tr></thead>
       <tbody>
       {% for t in tasks %}
         <tr>
-          <td>{{ t.created_at }}</td>
-          <td title="{{ t.url }}">{{ t.url[:48] }}{% if t.url|length > 48 %}…{% endif %}</td>
-          <td>
-            {% if t.status=='completed' %}<span class="tag tag-green">已完成</span>
-            {% elif t.status=='failed' %}<span class="tag tag-red">失败</span>
-            {% elif t.status=='running' %}<span class="tag tag-amber">执行中</span>
-            {% else %}<span class="tag tag-slate">排队</span>{% endif %}
-          </td>
+          <td>{{ t.created_at|fmt_time }}</td>
+          <td title="{{ t.url }}">{{ t.url[:60] }}{% if t.url|length > 60 %}…{% endif %}</td>
+          <td>{{ status_tag(t) }}</td>
           <td>{{ t.health_score if t.health_score is not none else '—' }}</td>
-          <td>
-            <a href="/tasks/{{ t.id }}">任务</a>
-            {% if t.status == 'completed' %}
-             · <a href="/tasks/{{ t.id }}/result">结果</a>
-             · <a href="/tasks/{{ t.id }}/compare">对比</a>
-             · <a href="/tasks/{{ t.id }}/files/report.pdf">PDF</a>
-            {% endif %}
+          <td class="ops">
+            <a href="/tasks/{{ t.id }}">详情</a>
+            {% if t.status == 'completed' %}<a href="/tasks/{{ t.id }}/result">结果</a><a href="/tasks/{{ t.id }}/compare">对比</a><a href="/tasks/{{ t.id }}/files/report.pdf">PDF</a>{% endif %}
           </td>
         </tr>
       {% else %}
@@ -65,27 +53,22 @@
   </div>
 </div>
 
-<div class="card" style="margin-top:16px">
-  <div class="card-pad" style="padding-bottom:8px">
-    <div class="panel-title">
-      <h2>我登记站点的定时巡检</h2>
-      <span>定时巡检无提交人，结果归站点登记人</span>
-    </div>
-  </div>
+<div class="list-card" style="margin-top:16px">
+  <div class="list-toolbar"><div class="lt-title"><h2>我登记站点的定时巡检</h2><small>定时巡检没有提交人，结果归到站点，只对站点登记人显示</small></div></div>
   <div class="table-wrap">
     <table class="data">
-      <thead><tr><th>时间</th><th>站点</th><th>状态</th><th>健康分</th><th></th></tr></thead>
+      <thead><tr><th>时间</th><th>站点</th><th>状态</th><th>健康分</th><th>操作</th></tr></thead>
       <tbody>
       {% for t in scheduled %}
         <tr>
-          <td>{{ t.created_at }}</td>
+          <td>{{ t.created_at|fmt_time }}</td>
           <td>{{ t.site_name or t.url }}</td>
-          <td>{{ t.status }}</td>
+          <td>{{ status_tag(t) }}</td>
           <td>{{ t.health_score if t.health_score is not none else '—' }}</td>
-          <td><a href="/tasks/{{ t.id }}">任务</a>{% if t.status == 'completed' %} · <a href="/tasks/{{ t.id }}/result">结果</a> · <a href="/tasks/{{ t.id }}/compare">对比</a>{% endif %}</td>
+          <td class="ops"><a href="/tasks/{{ t.id }}">详情</a>{% if t.status == 'completed' %}<a href="/tasks/{{ t.id }}/result">结果</a><a href="/tasks/{{ t.id }}/compare">对比</a>{% endif %}</td>
         </tr>
       {% else %}
-        <tr><td colspan="5"><div class="empty">暂无</div></td></tr>
+        <tr><td colspan="5"><div class="empty">暂无巡检记录</div></td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -93,22 +76,20 @@
 </div>
 
 {% if user.is_internal %}
-<div class="card" style="margin-top:16px">
-  <div class="card-pad" style="padding-bottom:8px">
-    <div class="panel-title"><h2>内部数据（无归属的旧记录）</h2><span>仅内部账号可见</span></div>
-  </div>
+<div class="list-card" style="margin-top:16px">
+  <div class="list-toolbar"><div class="lt-title"><h2>内部数据（无归属的旧记录）</h2><small>这些是加入登录功能之前产生的检测记录，没有归属用户，只对内部账号显示</small></div></div>
   <div class="table-wrap">
     <table class="data">
-      <thead><tr><th>时间</th><th>网址</th><th>来源</th><th>状态</th><th>健康分</th><th></th></tr></thead>
+      <thead><tr><th>时间</th><th>网址</th><th>来源</th><th>状态</th><th>健康分</th><th>操作</th></tr></thead>
       <tbody>
       {% for t in legacy %}
         <tr>
-          <td>{{ t.created_at }}</td>
+          <td>{{ t.created_at|fmt_time }}</td>
           <td>{{ t.url }}</td>
-          <td>{{ t.source }}</td>
-          <td>{{ t.status }}</td>
+          <td>{{ t.source|cn }}</td>
+          <td>{{ status_tag(t) }}</td>
           <td>{{ t.health_score if t.health_score is not none else '—' }}</td>
-          <td><a href="/tasks/{{ t.id }}">任务</a>{% if t.status == 'completed' %} · <a href="/tasks/{{ t.id }}/result">结果</a> · <a href="/tasks/{{ t.id }}/compare">对比</a>{% endif %}</td>
+          <td class="ops"><a href="/tasks/{{ t.id }}">详情</a>{% if t.status == 'completed' %}<a href="/tasks/{{ t.id }}/result">结果</a><a href="/tasks/{{ t.id }}/compare">对比</a>{% endif %}</td>
         </tr>
       {% else %}
         <tr><td colspan="6"><div class="empty">暂无</div></td></tr>
