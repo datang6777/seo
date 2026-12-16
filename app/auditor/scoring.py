@@ -4,6 +4,8 @@ import json
 from collections import Counter
 from typing import Any
 
+SCORING_VERSION = "2"
+
 CATEGORY_WEIGHTS = [
     ("Technical SEO", 22),
     ("Content Quality", 23),

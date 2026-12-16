@@ -3,12 +3,22 @@
 <div class="card">
   <h1>对比结果</h1>
   <p class="muted">任务 {{ task.id }} · {{ task.url }}</p>
-  {% if not task.compare %}
-    <p>本次还没有对比数据。登记站点并完成至少两次成功审计后，这里会显示与基线/上次的差异。</p>
+  {% if task.status != 'completed' %}
+    <p>任务尚未完成，完成后才能对比。</p>
+  {% elif task.is_baseline %}
+    <p>这是该站点第一次成功的结果，作为基线。下一次成功审计后，这里会显示与它的对比。</p>
+  {% elif not task.compare %}
+    <p>本次还没有可对比的上一次成功结果。</p>
+  {% elif task.compare.comparable is sameas false %}
+    <p class="badge warn">不可直接对比</p>
+    <p>{{ task.compare.note }}</p>
   {% else %}
+    <p class="muted">对比基准：{{ task.compare.baseline_task_id }}</p>
+    {% if task.compare.note %}<p class="badge warn">{{ task.compare.note }}</p>{% endif %}
     <p>健康分：{{ task.compare.baseline_health_score }} → {{ task.compare.current_health_score }}
       （{% if task.compare.health_delta > 0 %}+{% endif %}{{ task.compare.health_delta }}）
-      {% if task.compare.stable %}<span class="badge ok">稳定</span>{% endif %}
+      {% if task.compare.stable %}<span class="badge ok">稳定</span>
+      {% elif task.compare.health_delta < 0 %}<span class="badge bad">变差</span>{% endif %}
     </p>
     <h2>分类变化</h2>
     <table>
@@ -23,6 +33,8 @@
     <ul>{% for f in task.compare.new_issues %}<li>[{{ f.severity }}] {{ f.title }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul>
     <h2>已消失问题</h2>
     <ul>{% for f in task.compare.resolved_issues %}<li>[{{ f.severity }}] {{ f.title }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul>
+    <h2>变严重的问题</h2>
+    <ul>{% for w in task.compare.worsened_issues or [] %}<li>{{ w.current.title }}：{{ w.baseline.severity }} → {{ w.current.severity }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul>
     <h2>仍在的问题</h2>
     <ul>{% for f in task.compare.lingering_issues %}<li>[{{ f.severity }}] {{ f.title }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul>
   {% endif %}

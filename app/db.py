@@ -203,6 +203,13 @@ def upsert_site(
 ACTIVE_STATUSES = ("queued", "running")
 
 
+def begin_immediate(conn: sqlite3.Connection) -> None:
+    """开始写事务，使「查同站点未完成任务 + 写入新任务」成为一个原子操作。"""
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+
+
 def find_active_task_for_host(conn: sqlite3.Connection, normalized_host: str) -> Optional[dict[str, Any]]:
     return row_to_dict(
         conn.execute(
@@ -290,9 +297,16 @@ def queue_position(conn: sqlite3.Connection, task_id: str) -> int:
 
 
 def claim_next_task(conn: sqlite3.Connection) -> Optional[dict[str, Any]]:
-    """Atomically claim one queued task. Caller must be in a transaction."""
+    """Atomically claim one queued task.
+
+    全局并发为 1：只要已有任务处于执行中（无论由哪个执行进程领取），就不领取新任务。
+    """
     conn.execute("BEGIN IMMEDIATE")
     try:
+        running = conn.execute("SELECT COUNT(*) AS c FROM tasks WHERE status = 'running'").fetchone()
+        if running and int(running["c"]) > 0:
+            conn.execute("COMMIT")
+            return None
         row = conn.execute(
             """
             SELECT id FROM tasks
@@ -342,7 +356,7 @@ def fail_task(conn: sqlite3.Connection, task_id: str, reason: str, stage: Option
         UPDATE tasks
         SET status = 'failed', error_message = ?, finished_at = ?, heartbeat_at = ?,
             stage = COALESCE(?, stage)
-        WHERE id = ?
+        WHERE id = ? AND status IN ('queued', 'running')
         """,
         (reason[:2000], ts, ts, stage, task_id),
     )
@@ -365,7 +379,7 @@ def complete_task(
         SET status = 'completed', stage = 'completed', finished_at = ?, heartbeat_at = ?,
             health_score = ?, scores_json = ?, findings_json = ?, meta_json = ?, compare_json = ?,
             error_message = NULL
-        WHERE id = ?
+        WHERE id = ? AND status = 'running'
         """,
         (
             ts,

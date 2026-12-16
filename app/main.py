@@ -154,6 +154,9 @@ def create_audit(
         raise HTTPException(status_code=400, detail=safety.reason)
 
     with db_session() as conn:
+        from .db import begin_immediate
+
+        begin_immediate(conn)
         if count_queued(conn) >= settings.queue_limit:
             raise HTTPException(status_code=429, detail="队列已满，请稍后再试")
 
@@ -238,7 +241,47 @@ def compare_page(request: Request, task_id: str):
         if not task:
             raise HTTPException(404, "任务不存在")
         task = enrich_task(conn, task)
+    if task.get("status") == "completed":
+        from .auditor.compare import build_task_compare
+
+        with db_session() as conn:
+            baseline_task = _baseline_for(conn, task)
+        task["compare"] = build_task_compare(settings, task, baseline_task) if baseline_task else None
+        task["baseline_task_id"] = baseline_task["id"] if baseline_task else None
+        task["is_baseline"] = bool(task.get("site_id")) and not baseline_task
     return templates.TemplateResponse(request, "compare.html", {"title": "对比结果", "task": task})
+
+
+def _baseline_for(conn, task):
+    """对比基准：站点指定的基线（须早于本任务且已完成），否则本任务之前最近一次成功结果。"""
+    from .db import latest_completed_for_site
+
+    if not task.get("site_id"):
+        # 未登记站点：找同主机、早于本任务的最近成功任务
+        row = conn.execute(
+            """
+            SELECT * FROM tasks WHERE normalized_host = ? AND status = 'completed'
+              AND finished_at < ? AND id != ? ORDER BY finished_at DESC LIMIT 1
+            """,
+            (task["normalized_host"], task.get("finished_at") or "", task["id"]),
+        ).fetchone()
+        return dict(row) if row else None
+    site = get_site(conn, task["site_id"])
+    base = None
+    if site and site.get("baseline_task_id") and site["baseline_task_id"] != task["id"]:
+        b = get_task(conn, site["baseline_task_id"])
+        if b and b.get("status") == "completed" and (b.get("finished_at") or "") <= (task.get("finished_at") or ""):
+            base = b
+    if base is None:
+        row = conn.execute(
+            """
+            SELECT * FROM tasks WHERE site_id = ? AND status = 'completed'
+              AND finished_at < ? AND id != ? ORDER BY finished_at DESC LIMIT 1
+            """,
+            (task["site_id"], task.get("finished_at") or "", task["id"]),
+        ).fetchone()
+        base = dict(row) if row else None
+    return base
 
 
 @app.get("/tasks/{task_id}/files/{name}")

@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import multiprocessing as mp
+import threading
+import os
 import signal
+import sys
 import time
 import traceback
 from urllib.parse import urlparse
 
-from .auditor.compare import compare_scored, run_drift_compare
+from .auditor.compare import SCORING_VERSION, build_task_compare, run_drift_compare
 from .auditor.report import generate_reports
 from .auditor.runner import AuditRunner
 from .auditor.scoring import build_scored_result
@@ -26,9 +29,11 @@ from .db import (
     get_task,
     init_db,
     latest_completed_for_site,
+    dumps_json,
     loads_json,
     set_site_baseline,
     touch_heartbeat,
+    now_iso,
 )
 from .safety import validate_public_http_url
 
@@ -51,6 +56,24 @@ def process_task(task: dict, deadline_ts: float | None = None) -> None:
         with connect(settings) as conn:
             touch_heartbeat(conn, task_id, stage)
 
+    # 整个任务期间定期刷新心跳（抓取、检查、Lighthouse、报告、对比各阶段都覆盖），
+    # 只有执行进程真的中断时心跳才会停。
+    hb_stop = threading.Event()
+
+    def _hb_loop() -> None:
+        while not hb_stop.wait(15):
+            try:
+                with connect(settings) as conn:
+                    conn.execute(
+                        "UPDATE tasks SET heartbeat_at = ? WHERE id = ? AND status = 'running'",
+                        (now_iso(), task_id),
+                    )
+            except Exception:
+                pass
+
+    hb_thread = threading.Thread(target=_hb_loop, daemon=True)
+    hb_thread.start()
+
     try:
         with connect(settings) as conn:
             touch_heartbeat(conn, task_id, "fetch")
@@ -72,28 +95,23 @@ def process_task(task: dict, deadline_ts: float | None = None) -> None:
                 baseline_task = None
                 if site and site.get("baseline_task_id"):
                     baseline_task = get_task(conn, site["baseline_task_id"])
+                    if baseline_task and (baseline_task["id"] == task_id or baseline_task.get("status") != "completed"):
+                        baseline_task = None
                 if baseline_task is None:
                     baseline_task = latest_completed_for_site(conn, site_id, before_task_id=task_id)
                 if baseline_task and baseline_task.get("scores_json"):
-                    raw_scores = loads_json(baseline_task.get("scores_json"), {})
-                    if isinstance(raw_scores, list):
-                        cats = raw_scores
-                    elif isinstance(raw_scores, dict):
-                        cats = raw_scores.get("categories") or []
-                    else:
-                        cats = []
-                    baseline_scored = {
-                        "health_score": baseline_task.get("health_score"),
-                        "categories": cats,
-                        "findings": loads_json(baseline_task.get("findings_json"), []),
+                    current_task = {
+                        "id": task_id,
+                        "status": "completed",
+                        "health_score": scored.get("health_score"),
+                        "scores_json": dumps_json({"categories": scored.get("categories")}),
+                        "findings_json": dumps_json(scored.get("findings") or []),
+                        "meta_json": dumps_json({"scoring_version": SCORING_VERSION}),
                     }
-                    compare = compare_scored(scored, baseline_scored)
-                    host = urlparse(url).hostname or ""
-                    drift = run_drift_compare(settings, url, host)
-                    compare["page_drift"] = drift
-
-        if deadline_ts is not None and time.time() > deadline_ts:
-            raise TimeoutError("单次审计超时")
+                    compare = build_task_compare(settings, current_task, baseline_task)
+                    if compare is not None:
+                        host = urlparse(url).hostname or ""
+                        compare["page_drift"] = run_drift_compare(settings, url, host)
 
         heartbeat("report")
         paths = generate_reports(task_id=task_id, scored=scored, reports_dir=settings.reports_dir)
@@ -106,7 +124,7 @@ def process_task(task: dict, deadline_ts: float | None = None) -> None:
                 health_score=int(scored["health_score"]),
                 scores={"categories": scored["categories"], "top_findings": scored.get("top_findings"), "conclusion": scored.get("conclusion")},
                 findings=scored.get("findings") or [],
-                meta=scored.get("meta") or {},
+                meta={**(scored.get("meta") or {}), "scoring_version": SCORING_VERSION},
                 compare=compare,
             )
             if site_id:
@@ -122,6 +140,8 @@ def process_task(task: dict, deadline_ts: float | None = None) -> None:
         traceback.print_exc()
         with connect(settings) as conn:
             fail_task(conn, task_id, err[:2000], stage="failed")
+    finally:
+        hb_stop.set()
 
 
 def _process_task_entry(task: dict, deadline_ts: float | None) -> None:
@@ -157,6 +177,9 @@ def run_task_with_timeout(task: dict, timeout_sec: int) -> None:
 def enqueue_due_monitors() -> None:
     settings = get_settings()
     with connect(settings) as conn:
+        from .db import begin_immediate
+
+        begin_immediate(conn)
         sites = due_monitor_sites(conn)
         for site in sites:
             safety = validate_public_http_url(site["url"], settings)
@@ -180,8 +203,34 @@ def enqueue_due_monitors() -> None:
             bump_site_next_run(conn, site["id"], int(site["monitor_interval_hours"] or 168))
 
 
+_LOCK_FH = None
+
+
+def acquire_single_instance_lock(settings) -> bool:
+    """同一数据目录只允许一个执行进程。拿不到锁说明已有执行进程在跑。"""
+    global _LOCK_FH
+    import fcntl
+
+    lock_path = settings.data_dir / "worker.lock"
+    fh = open(lock_path, "a+")
+    try:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return False
+    fh.seek(0)
+    fh.truncate()
+    fh.write(str(os.getpid()))
+    fh.flush()
+    _LOCK_FH = fh
+    return True
+
+
 def main() -> None:
     settings = get_settings()
+    if not acquire_single_instance_lock(settings):
+        print("[worker] 已有执行进程在运行（worker.lock 被占用），本次不启动", flush=True)
+        sys.exit(3)
     init_db(settings)
     signal.signal(signal.SIGINT, _stop)
     signal.signal(signal.SIGTERM, _stop)
