@@ -77,30 +77,85 @@
   </div>
 </div>
 
-<div class="list-card" style="margin-top:16px">
-  <div class="list-toolbar"><div class="lt-title"><h2>问题清单</h2><small>按检查发现列出的问题与建议</small></div></div>
+{% set issues = task.findings | rejectattr('severity', 'equalto', 'info') | list %}
+{% set sev_order = ['critical', 'error', 'high', 'medium', 'warn', 'warning', 'low'] %}
+<div class="list-card" style="margin-top:16px" id="issues">
+  <div class="list-toolbar">
+    <div class="lt-title"><h2>问题清单</h2><small>共 {{ issues|length }} 项，点击「检查证据」可展开查看检查结果原文</small></div>
+    <div class="issue-filters" id="issueFilters">
+      <span class="fl-label">级别</span>
+      <button type="button" class="chip active" data-sev="">全部 {{ issues|length }}</button>
+      {% for s in sev_order %}
+        {% set cnt = issues | selectattr('severity', 'equalto', s) | list | length %}
+        {% if cnt %}<button type="button" class="chip" data-sev="{{ s }}">{{ s|cn }} {{ cnt }}</button>{% endif %}
+      {% endfor %}
+      <span class="fl-label" style="margin-left:8px">类别</span>
+      <select class="inp" id="issueCat">
+        <option value="">全部类别</option>
+        {% for c in issues | map(attribute='category') | unique | list %}
+        <option value="{{ c }}">{{ c|cn }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
   <div class="table-wrap">
-    <table class="data">
-      <thead><tr><th>级别</th><th>类别</th><th>问题</th><th>建议</th></tr></thead>
+    <table class="data" id="issueTable">
+      <thead><tr><th>级别</th><th>类别</th><th>问题与证据</th><th>建议</th></tr></thead>
       <tbody>
-      {% for f in task.findings %}
-        {% if f.severity != 'info' %}
-        <tr>
+      {% for f in issues %}
+        {% set ev = f.evidence|evidence_cn %}
+        <tr data-sev="{{ f.severity }}" data-cat="{{ f.category }}">
           <td>
             {% if f.severity in ['critical','error','high'] %}<span class="tag tag-red">{{ f.severity|cn }}</span>
             {% elif f.severity in ['warn','warning','medium'] %}<span class="tag tag-amber">{{ f.severity|cn }}</span>
             {% else %}<span class="tag tag-slate">{{ f.severity|cn }}</span>{% endif %}
           </td>
           <td>{{ f.category|cn }}</td>
-          <td class="wrap" style="white-space:normal;min-width:280px">{{ f.title }}<div class="muted" style="font-size:12px;margin-top:4px;word-break:break-all">{{ f.evidence }}</div></td>
-          <td class="wrap" style="white-space:normal;min-width:220px">{{ f.recommendation }}</td>
+          <td class="wrap issue-main">
+            <div class="issue-title">{{ f.title|finding_title }}</div>
+            <div class="issue-ev"><span class="ev-label">证据</span>{{ ev.text }}</div>
+            {% if f.impact %}<div class="issue-impact"><span class="ev-label">影响</span>{{ f.impact }}</div>{% endif %}
+            {% if ev.raw %}<details class="ev-raw"><summary>检查证据原文</summary><div>{{ ev.raw }}</div></details>{% endif %}
+          </td>
+          <td class="wrap" style="white-space:normal;min-width:220px">{{ f.recommendation|recommendation_cn }}</td>
         </tr>
-        {% endif %}
       {% else %}
         <tr><td colspan="4"><div class="empty">没有发现问题</div></td></tr>
       {% endfor %}
+        <tr id="issueNone" hidden><td colspan="4"><div class="empty">当前筛选条件下没有问题</div></td></tr>
       </tbody>
     </table>
   </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function(){
+  var box = document.getElementById('issueFilters');
+  if (!box) return;
+  var sev = '';
+  var catSel = document.getElementById('issueCat');
+  function apply(){
+    var rows = document.querySelectorAll('#issueTable tbody tr[data-sev]');
+    var shown = 0;
+    rows.forEach(function(r){
+      var ok = (!sev || r.getAttribute('data-sev') === sev) && (!catSel.value || r.getAttribute('data-cat') === catSel.value);
+      r.hidden = !ok;
+      if (ok) shown++;
+    });
+    var none = document.getElementById('issueNone');
+    if (none) none.hidden = shown !== 0 || rows.length === 0;
+  }
+  box.querySelectorAll('.chip').forEach(function(b){
+    b.addEventListener('click', function(){
+      box.querySelectorAll('.chip').forEach(function(x){ x.classList.remove('active'); });
+      b.classList.add('active');
+      sev = b.getAttribute('data-sev') || '';
+      apply();
+    });
+  });
+  catSel.addEventListener('change', apply);
+})();
+</script>
 {% endblock %}

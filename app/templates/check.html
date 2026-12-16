@@ -10,6 +10,7 @@
 {% if not user %}
 <div class="alert alert-info">请先 <a href="/login?next=/check">登录</a> 后再提交。检测与报告只对你自己可见。</div>
 {% endif %}
+{% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
 <div class="card form-card">
   <div class="card-head"><h2>新建检测任务</h2><span class="sub">只读检查 · 仅限公开网址</span></div>
   <form method="post" action="/audits">
@@ -17,7 +18,7 @@
       <div class="form-item">
         <label for="url"><span class="req">*</span>目标网址</label>
         <div>
-          <input id="url" name="url" placeholder="https://example.com/" required/>
+          <input id="url" name="url" placeholder="https://example.com/" value="{{ form_url or ''}}" required/>
           <div class="hint">仅支持公开的 http/https 网址，本机、内网和云主机元数据地址会被拒绝。</div>
         </div>
       </div>
@@ -27,7 +28,7 @@
           <select id="site_id" name="site_id">
             <option value="">临时检查（不登记）</option>
             {% for s in sites %}
-            <option value="{{ s.id }}">{{ s.project_code }} {{ s.name }} — {{ s.url }}</option>
+            <option value="{{ s.id }}" {% if form_site_id == s.id %}selected{% endif %}>{{ s.project_code }} {{ s.name }} — {{ s.url }}</option>
             {% endfor %}
           </select>
           <div class="hint">选择已登记站点后，本次结果会与该站点的历史结果对比。</div>

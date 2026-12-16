@@ -42,12 +42,60 @@
 <div class="grid-2">
   <div class="card">
     <div class="card-head"><h2>近 14 天完成趋势</h2><span class="sub">按完成日期统计</span></div>
-    <div class="card-pad"><div class="chart-box"><canvas id="trendChart"></canvas></div></div>
+    <div class="card-pad"><div class="chart-box">
+      {% set labels = trend_labels or [] %}
+      {% set vals = trend_values or [] %}
+      {% set n = vals|length %}
+      {% set vmax = ([vals|max if n else 0, 1])|max %}
+      {% set ymax = 4 if vmax <= 4 else (((vmax + 3) // 4) * 4) %}
+      {% set W = 640 %}{% set H = 230 %}{% set L = 34 %}{% set R = 12 %}{% set T = 12 %}{% set B = 30 %}
+      {% set pw = W - L - R %}{% set ph = H - T - B %}
+      <svg viewBox="0 0 {{ W }} {{ H }}" width="100%" height="100%" preserveAspectRatio="none" role="img" aria-label="近 14 天完成趋势" class="svg-chart">
+        {% for g in range(0, 5) %}
+          {% set gv = ymax * g / 4 %}
+          {% set gy = T + ph - (ph * g / 4) %}
+          <line x1="{{ L }}" y1="{{ gy }}" x2="{{ W - R }}" y2="{{ gy }}" stroke="#eef0f3" stroke-width="1"/>
+          <text x="{{ L - 8 }}" y="{{ gy + 4 }}" text-anchor="end" font-size="11" fill="#9ca3af">{{ gv|int }}</text>
+        {% endfor %}
+        {% if n > 0 %}
+          {% set pts = [] %}
+          {% for i in range(n) %}
+            {% set x = L + (pw * i / (n - 1 if n > 1 else 1)) %}
+            {% set y = T + ph - (ph * vals[i] / ymax) %}
+            {% set _ = pts.append((x, y)) %}
+          {% endfor %}
+          {% set line = pts|map('join', ',')|join(' ') %}
+          <polygon points="{{ L }},{{ T + ph }} {{ line }} {{ pts[-1][0] }},{{ T + ph }}" fill="rgba(37,99,235,.10)"/>
+          <polyline points="{{ line }}" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+          {% for pt in pts %}<circle cx="{{ pt[0] }}" cy="{{ pt[1] }}" r="3" fill="#fff" stroke="#2563eb" stroke-width="2"><title>{{ labels[loop.index0] }}：{{ vals[loop.index0] }}</title></circle>{% endfor %}
+          {% for i in range(n) %}{% if n <= 8 or i % 2 == 0 or i == n - 1 %}<text x="{{ pts[i][0] }}" y="{{ H - 8 }}" text-anchor="middle" font-size="11" fill="#9ca3af">{{ labels[i] }}</text>{% endif %}{% endfor %}
+        {% endif %}
+      </svg>
+      {% if n == 0 or (vals|sum) == 0 %}<div class="chart-empty">近 14 天没有已完成的检测</div>{% endif %}
+      </div></div>
   </div>
   <div class="card">
     <div class="card-head"><h2>状态分布</h2><span class="sub">当前可见任务</span></div>
     <div class="card-pad">
-      <div class="chart-box" style="height:190px"><canvas id="statusChart"></canvas></div>
+      <div class="chart-box donut-box" style="height:190px">
+        {% set parts = [('排队中', stats.queued, '#cbd5e1'), ('执行中', stats.running, '#f59e0b'), ('已完成', stats.completed, '#22c55e'), ('失败', stats.failed, '#ef4444')] %}
+        {% set total = (stats.queued or 0) + (stats.running or 0) + (stats.completed or 0) + (stats.failed or 0) %}
+        {% set C = 2 * 3.14159265 * 54 %}
+        <svg viewBox="0 0 160 160" width="170" height="170" role="img" aria-label="状态分布">
+          <circle cx="80" cy="80" r="54" fill="none" stroke="#f1f3f6" stroke-width="22"/>
+          {% set ns = namespace(off=0) %}
+          {% if total > 0 %}
+          {% for name, v, color in parts %}{% if v %}
+            {% set len = C * v / total %}
+            <circle cx="80" cy="80" r="54" fill="none" stroke="{{ color }}" stroke-width="22" stroke-dasharray="{{ len }} {{ C - len }}" stroke-dashoffset="{{ -ns.off }}" transform="rotate(-90 80 80)"><title>{{ name }}：{{ v }}</title></circle>
+            {% set ns.off = ns.off + len %}
+          {% endif %}{% endfor %}
+          {% endif %}
+          <text x="80" y="76" text-anchor="middle" font-size="24" font-weight="700" fill="#111827">{{ total }}</text>
+          <text x="80" y="96" text-anchor="middle" font-size="11" fill="#9ca3af">任务总数</text>
+        </svg>
+        <div class="donut-legend">{% for name, v, color in parts %}<span><i style="background:{{ color }}"></i>{{ name }}</span>{% endfor %}</div>
+      </div>
       <div class="kv-list">
         <div class="item"><span>排队中</span><strong>{{ stats.queued }}</strong></div>
         <div class="item"><span>执行中</span><strong>{{ stats.running }}</strong></div>
@@ -86,31 +134,3 @@
 {% endif %}
 {% endblock %}
 
-{% block scripts %}
-{% if user %}
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-<script>
-(function(){
-  if (!window.Chart) return;
-  const labels = {{ (trend_labels or [])|tojson }};
-  const values = {{ (trend_values or [])|tojson }};
-  const ctx = document.getElementById('trendChart');
-  if (ctx) {
-    new Chart(ctx, {
-      type: 'line',
-      data: { labels: labels, datasets: [{ label: '完成数', data: values, borderColor: '#2563eb', backgroundColor: 'rgba(37,99,235,.10)', fill: true, tension: .35, pointRadius: 3 }] },
-      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { precision: 0 } }, x: { grid: { display: false } } } }
-    });
-  }
-  const sctx = document.getElementById('statusChart');
-  if (sctx) {
-    new Chart(sctx, {
-      type: 'doughnut',
-      data: { labels: ['排队中','执行中','已完成','失败'], datasets: [{ data: [{{ stats.queued }}, {{ stats.running }}, {{ stats.completed }}, {{ stats.failed }}], backgroundColor: ['#cbd5e1','#f59e0b','#22c55e','#ef4444'], borderWidth: 0 }] },
-      options: { responsive: true, maintainAspectRatio: false, cutout: '62%', plugins: { legend: { position: 'bottom', labels: { boxWidth: 10 } } } }
-    });
-  }
-})();
-</script>
-{% endif %}
-{% endblock %}

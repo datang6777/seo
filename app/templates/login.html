@@ -27,11 +27,13 @@
       <h2 id="login-title">登录工作台</h2>
       <p class="ops-card-caption">欢迎回来，请使用你的 SEO 优化站账号登录。</p>
       {% if error %}<div class="ops-alert">{{ error }}</div>{% endif %}
+      {% if logged_out %}<div class="ops-alert ops-ok">你已退出登录。检测报告只对登录后的本人账号可见。</div>{% endif %}
+      {% if not error and next and next != '/' %}<div class="ops-alert ops-ok">该页面需要登录后查看，登录后会自动返回。</div>{% endif %}
       <form method="post" action="/login">
         <input type="hidden" name="next" value="{{ next or '/' }}"/>
         <div class="ops-field">
           <label for="username">用户名</label>
-          <input id="username" name="username" autocomplete="username" required placeholder="请输入用户名"/>
+          <input id="username" name="username" autocomplete="username" required placeholder="请输入用户名" value="{{ username or ''}}"/>
         </div>
         <div class="ops-field">
           <label for="password">密码</label>
@@ -39,7 +41,7 @@
         </div>
         <button class="ops-submit" type="submit">登录</button>
       </form>
-      <p class="ops-switch">还没有账号？<a href="/register">立即注册</a></p>
+      <p class="ops-switch">还没有账号？<a href="/register">立即注册</a>，注册成功后会自动登录。<br/>忘记密码请联系管理员重置。</p>
       <div class="ops-card-note"><span>◇</span> 检测报告仅本人可见 · 请妥善保管登录凭据</div>
     </section>
   </div>

@@ -46,10 +46,10 @@
 
 {% if task.compare and task.compare.comparable is not sameas false and not task.is_baseline %}
 <div class="grid-2" style="margin-top:16px;grid-template-columns:1fr 1fr">
-  <div class="card"><div class="card-head"><h2 class="section-title">新增问题</h2></div><div class="card-pad"><ul class="plain">{% for f in task.compare.new_issues %}<li>[{{ f.severity|cn }}] {{ f.title }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul></div></div>
-  <div class="card" style="margin-top:0"><div class="card-head"><h2 class="section-title">已消失问题</h2></div><div class="card-pad"><ul class="plain">{% for f in task.compare.resolved_issues %}<li>[{{ f.severity|cn }}] {{ f.title }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul></div></div>
-  <div class="card"><div class="card-head"><h2 class="section-title">变严重的问题</h2></div><div class="card-pad"><ul class="plain">{% for w in task.compare.worsened_issues or [] %}<li>{{ w.current.title }}：{{ w.baseline.severity|cn }} → {{ w.current.severity|cn }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul></div></div>
-  <div class="card" style="margin-top:0"><div class="card-head"><h2 class="section-title">仍存在的问题</h2></div><div class="card-pad"><ul class="plain">{% for f in task.compare.lingering_issues %}<li>[{{ f.severity|cn }}] {{ f.title }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul></div></div>
+  <div class="card"><div class="card-head"><h2 class="section-title">新增问题</h2></div><div class="card-pad"><ul class="plain">{% for f in task.compare.new_issues %}<li>[{{ f.severity|cn }}] {{ f.title|finding_title }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul></div></div>
+  <div class="card" style="margin-top:0"><div class="card-head"><h2 class="section-title">已消失问题</h2></div><div class="card-pad"><ul class="plain">{% for f in task.compare.resolved_issues %}<li>[{{ f.severity|cn }}] {{ f.title|finding_title }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul></div></div>
+  <div class="card"><div class="card-head"><h2 class="section-title">变严重的问题</h2></div><div class="card-pad"><ul class="plain">{% for w in task.compare.worsened_issues or [] %}<li>{{ w.current.title|finding_title }}：{{ w.baseline.severity|cn }} → {{ w.current.severity|cn }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul></div></div>
+  <div class="card" style="margin-top:0"><div class="card-head"><h2 class="section-title">仍存在的问题</h2></div><div class="card-pad"><ul class="plain">{% for f in task.compare.lingering_issues %}<li>[{{ f.severity|cn }}] {{ f.title|finding_title }}</li>{% else %}<li class="muted">无</li>{% endfor %}</ul></div></div>
 </div>
 {% endif %}
 {% endblock %}

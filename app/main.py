@@ -73,6 +73,168 @@ def cn_label(value):
 
 templates.env.filters["fmt_time"] = fmt_time
 templates.env.filters["cn"] = cn_label
+
+_TITLE_CN = {
+    "first-image-lazy-loaded": "首页首图使用了延迟加载（lazy）",
+    "wide-dom-node": "DOM 节点过宽或过多",
+    "title-too-short": "页面标题过短",
+    "title-too-long": "页面标题过长",
+    "missing-title": "缺少页面标题",
+    "missing-meta-description": "缺少 meta description（页面描述）",
+    "missing-h1": "缺少 H1 主标题",
+    "multiple-h1": "存在多个 H1 主标题",
+    "missing-canonical": "缺少 canonical 规范链接",
+    "missing-open-graph": "缺少 Open Graph 分享信息",
+    "thin-content": "页面正文内容偏薄",
+    "missing-alt": "图片缺少 alt 替代文字",
+    "missing-lang": "页面未声明语言",
+    "missing-viewport": "缺少移动端 viewport 设置",
+}
+
+
+def finding_title(value):
+    """展示用：把英文检查项标识翻成中文，不改动存储的数据。"""
+    if value is None:
+        return ""
+    s = str(value)
+    return _TITLE_CN.get(s.strip(), s)
+
+
+def recommendation_cn(value):
+    s = "" if value is None else str(value).strip()
+    if s == "按页面检查项修复":
+        return "按该检查项的要求修复（检查工具未给出更具体的建议）"
+    return s
+
+
+def _fmt_num(x, digits=2):
+    try:
+        return f"{float(x):.{digits}f}".rstrip("0").rstrip(".")
+    except Exception:
+        return str(x)
+
+
+def evidence_cn(value):
+    """展示用：把检查结果里的字段式 / 英文证据整理成中文说明。
+    返回 {"text": 中文说明, "raw": 原文或 None}；原文放在可展开区域，不丢失内容。"""
+    import json as _json
+    import re as _re
+
+    raw = "" if value is None else str(value).strip()
+    if not raw:
+        return {"text": "—", "raw": None}
+    text = None
+
+    m = _re.search(r"headers\.hsts\.present\s*=\s*(\w+)", raw)
+    if m:
+        text = "未检测到 HSTS（Strict-Transport-Security）响应头" if m.group(1) == "False" else "已检测到 HSTS 响应头"
+
+    if text is None:
+        m = _re.search(r"host_final=(\S+?)；sibling_final=(\S+?)；same_final_url=(\w+)", raw)
+        if m:
+            same = m.group(3) == "True"
+            text = f"主域最终地址为 {m.group(1)}，www 域最终地址为 {m.group(2)}，" + ("两者已统一" if same else "两者没有统一到同一个地址")
+
+    if text is None and "transport_check" in raw:
+        text = "根据访问检测的结果判断，建议人工确认 www 是否已 301 跳转到主域"
+
+    if text is None:
+        m = _re.search(r'loading="lazy" on (\S+)', raw)
+        if m:
+            text = f"首屏图片设置了延迟加载（loading=\"lazy\"）：{m.group(1)}"
+
+    if text is None:
+        m = _re.search(r"<(\w+)> has (\d+) direct children", raw)
+        if m:
+            text = f"<{m.group(1)}> 元素下有 {m.group(2)} 个直接子元素，单个节点的子元素过多"
+
+    if text is None and "llms" in raw.lower() and "evidence=" in raw:
+        m = _re.search(r"evidence=(\{.*\})", raw)
+        st = full = None
+        if m:
+            try:
+                d = _json.loads(m.group(1))
+                st, full = d.get("status"), d.get("llms_full_status")
+            except Exception:
+                pass
+        if st is not None:
+            text = f"/llms.txt 返回 HTTP {st}" + (f"，/llms-full.txt 返回 HTTP {full}" if full is not None else "") + "，站点未提供可用的 llms.txt"
+        else:
+            text = "未检测到可用的 /llms.txt"
+
+    if text is None and raw.startswith("agentic_check"):
+        text = "站点未在 robots.txt 中声明 Content-Signal 偏好" if "未声明" in raw else raw.replace("agentic_check:", "AI 访问检查：").strip()
+
+    if text is None:
+        m = _re.match(r"numeric LCP=([\d.]+)", raw)
+        if m:
+            text = f"最大内容绘制（LCP）耗时约 {_fmt_num(float(m.group(1)) / 1000, 1)} 秒"
+
+    if text is None and "numeric=" in raw:
+        m = _re.search(r"numeric=([\d.]+)", raw)
+        base = _re.sub(r"；?numeric=[\d.]+", "", raw).strip("； ")
+        if m and "LCP" in base:
+            text = base + f"（约 {_fmt_num(float(m.group(1)) / 1000, 1)} 秒）"
+        else:
+            text = base
+
+    if text is None and _re.search(r"CLS=[\d.]{6,}", raw):
+        text = _re.sub(r"CLS=([\d.]{6,})", lambda mm: "CLS=" + _fmt_num(mm.group(1), 3), raw)
+        text = text.replace(",", "，")
+
+    if text is None:
+        m = _re.match(r"(\d+) characters: (.*)", raw, _re.S)
+        if m:
+            text = f"标题长度 {m.group(1)} 个字符：{m.group(2)}"
+
+    if text is None and raw.startswith('no <meta name="description">'):
+        text = "页面没有带内容的 meta description（页面描述）"
+    if text is None and raw.startswith("no H1 element"):
+        text = "页面没有带文字的 H1 主标题"
+    if text is None and raw.startswith('<no <link') or (text is None and 'no <link rel="canonical">' in raw):
+        text = "页面没有设置 canonical 规范链接"
+    if text is None and raw.startswith("no og:title"):
+        text = "页面没有 og:title 和 og:image 分享信息"
+    if text is None:
+        m = _re.match(r"(\d+) words of visible body text", raw)
+        if m:
+            text = f"页面可见正文约 {m.group(1)} 个词，内容偏少"
+
+    if text is None and "crawl_site" in raw:
+        text = raw.replace("基于 crawl_site 的", "根据站点爬取结果中的").replace("基于 crawl_site", "根据站点爬取结果").replace("crawl_site", "站点爬取结果").replace("images_missing_alt", "缺少 alt 的图片")
+
+    if text is None and raw.startswith("content_quality"):
+        m = _re.search(r"得分=(\d+)", raw)
+        text = f"首页内容质量得分 {m.group(1) if m else '—'}（满分 100）"
+
+    if text is None and "schema_types" in raw:
+        text = raw.replace("页含 schema_types", "页包含结构化数据")
+
+    if text is None and "=>" in raw and "noindex" in raw.lower():
+        urls = _re.findall(r"https?://\S+?\s*=>", raw)
+        vals = set(v.strip() for v in _re.findall(r"=>\s*([^；;]+)", raw))
+        if urls:
+            text = f"列出的 {len(urls)} 个示例地址，其响应头带有 noindex（如 {urls[0].rsplit('=>', 1)[0].strip()}）" + (f"，响应头值为 {'、'.join(sorted(vals))}" if vals else "") + "。完整地址清单见下方原文"
+
+    if text is None:
+        m = _re.match(r"薄页平均词数约\s*([\d.]+)。示例：(\S+?)；", raw)
+        if m:
+            text = f"正文偏薄的页面平均约 {m.group(1)} 个词，示例页面：{m.group(2).rstrip('；')}。更多示例见下方原文"
+
+    if text is None and "CLS=" in raw and _re.search(r"CLS=[\d.]{6,}", raw):
+        text = _re.sub(r"CLS=([\d.]{6,})", lambda mm: "CLS=" + _fmt_num(mm.group(1), 3), raw)
+
+    if text is None and "=>" in raw:
+        text = raw.replace(" => ", " → 响应头：")
+
+    if text is None:
+        return {"text": raw, "raw": None}
+    return {"text": text, "raw": raw if text != raw else None}
+
+
+templates.env.filters["finding_title"] = finding_title
+templates.env.filters["recommendation_cn"] = recommendation_cn
+templates.env.filters["evidence_cn"] = evidence_cn
 static_dir = Path(__file__).parent / "static"
 static_dir.mkdir(exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
@@ -346,7 +508,22 @@ def create_audit(
 ):
     safety = validate_public_http_url(url)
     if not safety.ok:
-        raise HTTPException(status_code=400, detail=safety.reason)
+        with db_session() as conn:
+            user = require_user(request)
+            sites = [s for s in _sites_for_view(conn, user) if s.get("owner_user_id") == user["id"]]
+        return templates.TemplateResponse(
+            request,
+            "check.html",
+            {
+                "title": "开始检查",
+                "nav": "check",
+                "sites": sites,
+                "error": f"网址无法提交：{safety.reason}",
+                "form_url": url,
+                "form_site_id": site_id.strip(),
+            },
+            status_code=400,
+        )
 
     with db_session() as conn:
         user = require_user(request)
@@ -586,10 +763,10 @@ def register(request: Request, username: str = Form(...), password: str = Form(.
     elif password != password2:
         error = "两次输入的密码不一致"
     if error:
-        return templates.TemplateResponse(request, "register.html", {"title": "注册", "error": error}, status_code=400)
+        return templates.TemplateResponse(request, "register.html", {"title": "注册", "error": error, "username": username}, status_code=400)
     with db_session() as conn:
         if conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
-            return templates.TemplateResponse(request, "register.html", {"title": "注册", "error": "用户名已被使用"}, status_code=400)
+            return templates.TemplateResponse(request, "register.html", {"title": "注册", "error": "用户名已被使用，请换一个用户名，或直接去登录", "username": username}, status_code=400)
         uid = new_id("user")
         conn.execute(
             "INSERT INTO users(id, username, password_hash, is_internal, created_at) VALUES (?, ?, ?, 0, ?)",
@@ -600,8 +777,10 @@ def register(request: Request, username: str = Form(...), password: str = Form(.
 
 
 @app.get("/login", response_class=HTMLResponse)
-def login_page(request: Request, next: str = "/"):
-    return templates.TemplateResponse(request, "login.html", {"title": "登录", "error": None, "next": next})
+def login_page(request: Request, next: str = "/", logged_out: Optional[str] = None):
+    if current_user(request) and not logged_out:
+        return RedirectResponse("/", status_code=303)
+    return templates.TemplateResponse(request, "login.html", {"title": "登录", "error": None, "next": next, "logged_out": bool(logged_out)})
 
 
 @app.post("/login")
@@ -610,7 +789,7 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
         row = conn.execute("SELECT id, password_hash FROM users WHERE username = ?", (username.strip(),)).fetchone()
     if not row or not auth.verify_password(password, row["password_hash"]):
         return templates.TemplateResponse(
-            request, "login.html", {"title": "登录", "error": "用户名或密码不正确", "next": next}, status_code=401
+            request, "login.html", {"title": "登录", "error": "用户名或密码不正确，请检查后重试。没有账号可以先注册。", "next": next, "username": username.strip()}, status_code=401
         )
     if not next.startswith("/") or next.startswith("//"):
         next = "/"
@@ -621,7 +800,7 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
 @app.post("/logout")
 def logout(request: Request):
     auth.delete_session(request.cookies.get(SESSION_COOKIE))
-    resp = RedirectResponse("/", status_code=303)
+    resp = RedirectResponse("/login?logged_out=1", status_code=303)
     resp.delete_cookie(SESSION_COOKIE, path="/")
     return resp
 
